@@ -420,10 +420,10 @@
   <header>
     <div class="header-left">
       <h1>Smart Job Seeker</h1>
-      {#if appVersion}<span class="app-version"
-          >v{appVersion}{#if updateChannel === "beta"}
-            (beta){/if}</span
-        >{/if}
+      {#if appVersion}<span class="app-version">
+          v{appVersion}{#if updateChannel === "beta"}
+            (beta){/if}
+        </span>{/if}
     </div>
     <div class="status-badge" style="background: {statusColor}">
       {statusLabel}
@@ -454,16 +454,20 @@
     <button
       class="tab"
       class:active={activeTab === "connection"}
-      on:click={() => (activeTab = "connection")}>Connection</button
+      on:click={() => (activeTab = "connection")}
     >
+      Connection
+    </button>
     <button
       class="tab"
       class:active={activeTab === "chrome"}
-      on:click={() => (activeTab = "chrome")}>Chrome</button
+      on:click={() => (activeTab = "chrome")}
     >
-    <button class="tab" class:active={activeTab === "log"} on:click={() => (activeTab = "log")}
-      >Activity Log</button
-    >
+      Chrome
+    </button>
+    <button class="tab" class:active={activeTab === "log"} on:click={() => (activeTab = "log")}>
+      Activity Log
+    </button>
   </nav>
 
   {#if activeTab === "connection"}
@@ -540,9 +544,9 @@
         {#if tokenError}<span class="field-error">{tokenError}</span>{/if}
         <span class="field-hint">
           Make one in Smart Job Seeker under
-          <button type="button" class="btn-link" on:click={() => openExternal(devicesPageUrl)}
-            >Job Import → My Devices</button
-          >, with <strong>New Key</strong>.
+          <button type="button" class="btn-link" on:click={() => openExternal(devicesPageUrl)}>
+            Job Import → My Devices
+          </button>, with <strong>New Key</strong>.
         </span>
       </label>
 
