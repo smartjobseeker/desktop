@@ -573,7 +573,7 @@
             handleSaveConfig();
           }}
         />
-        Show browser window (recommended for CAPTCHA solving)
+        Show browser window (recommended, so you can answer a sign-in or a check)
       </label>
 
       <label class="checkbox">

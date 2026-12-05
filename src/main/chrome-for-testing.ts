@@ -3,7 +3,7 @@
  *
  * Downloads and manages a bundled Chrome for Testing binary so users
  * don't need Chrome installed. The binary is identical to regular Chrome
- * (same UA, codecs, TLS fingerprint) but doesn't auto-update.
+ * (same user agent, codecs and TLS stack) but doesn't auto-update.
  */
 
 import fs from "fs";

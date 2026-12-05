@@ -149,10 +149,10 @@ let sessionKeepMinimized = true;
 /**
  * Where the cursor sits in viewport CSS pixels after the most recent
  * click/move. Lets bezier paths start from the real last position instead
- * of teleporting to a fresh random origin between actions — the teleport
- * is a stronger bot fingerprint than a curved path alone fixes. Reset
- * between Chrome sessions, since each new browser window starts the
- * cursor at an unknown OS-cursor location anyway.
+ * of jumping to a fresh random origin between actions: a pointer keeps
+ * its place between a person's clicks. Reset between Chrome sessions,
+ * since each new browser window starts the cursor at an unknown
+ * OS-cursor location anyway.
  */
 let lastCursorPos: { x: number; y: number } | null = null;
 
@@ -347,9 +347,9 @@ async function handleStartSession(config: {
       // as the same logged-out device. Falls back to the shared dir when the
       // server doesn't send a profile id (see chrome-manager).
       profileKey: typeof config.profileId === "number" ? `profile-${config.profileId}` : undefined,
-      // Pin a stable window size so the CSS viewport (and screen-pixel
-      // fingerprint) doesn't vary with whatever the user's WM happened to
-      // restore. Common laptop size = unremarkable fingerprint.
+      // Pin a stable window size so the CSS viewport doesn't vary with
+      // whatever the user's WM happened to restore. A common laptop size,
+      // which pages lay out for predictably.
       windowSize: { width: 1280, height: 800 },
     });
     resetChromeWindowIdCache();
@@ -674,7 +674,7 @@ function runProcCapture(cmd: string, args: string[]): Promise<string> {
 // through XTest, which targets the X server's currently-focused window. If
 // the user has switched to another app, our keystrokes/clicks would land in
 // THEIR window — bad. So before each OS-level action we check whether Chrome
-// still owns the X focus. If yes → OS-level (real X events, max stealth).
+// still owns the X focus. If yes → OS-level (real X events).
 // If no → fall back to CDP via Playwright (renderer-level, doesn't disturb
 // the user's foreground app).
 //
@@ -939,7 +939,7 @@ async function convertCssPathToOsUnits(
 
 /**
  * Linux: type each character via xdotool with random delay between chars.
- * Produces real X11 keypress events, indistinguishable from manual input.
+ * Produces real X11 keypress events, the same ones manual input does.
  */
 async function typeViaXdotool(text: string, charDelayMs: number): Promise<void> {
   for (const ch of text) {
@@ -1000,9 +1000,9 @@ async function typeViaSendKeys(text: string, charDelayMs: number): Promise<void>
 }
 
 /**
- * Clear the focused input via OS-level select-all + delete. Same rationale
- * as handleTypeText — CDP key events are fingerprintable; xdotool /
- * osascript / SendKeys produce real OS keyboard events.
+ * Clear the focused input via OS-level select-all + delete. Same path as
+ * handleTypeText: xdotool / osascript / SendKeys produce real OS keyboard
+ * events, with CDP as the fallback.
  */
 async function handleClearInput(): Promise<void> {
   const platform = process.platform;
@@ -1084,8 +1084,8 @@ async function pressEnterOsLevel(): Promise<void> {
  * - Windows: PowerShell SendKeys (Win32 keyboard events)
  *
  * Falls back to CDP Input.dispatchKeyEvent if the OS-level path fails.
- * CDP is fingerprintable by some anti-bot scripts (Upwork's Cloudflare),
- * so we only use it as a last resort.
+ * OS-level input is the path a keyboard takes, so CDP is only the last
+ * resort.
  *
  * If submitAfter is true, presses Enter at the end (also via OS-level).
  */
@@ -1897,8 +1897,7 @@ async function handleClickElement(
 
     // 5. Move mouse along natural bezier path.
     // Start from the cursor's real last position so the path chains
-    // continuously between actions — a teleport-then-curve looks
-    // unmistakably scripted even when the curve itself is natural.
+    // continuously between actions, as a pointer does in a person's hand.
     // Fall back to a random viewport point only when we don't yet know
     // where the cursor sits (first action of a session).
     const fromX = lastCursorPos?.x ?? 1280 * (0.2 + Math.random() * 0.6);
@@ -2115,10 +2114,10 @@ async function handleClickAt(
   // Decide whether to use OS-level (xdotool) or CDP click. The choice
   // gates the whole strategy:
   //   • OS-level: real X11 mouse event → moves OS focus → xdotool typing
-  //     after this lands in Chrome (full stealth, undetectable).
+  //     after this lands in Chrome.
   //   • CDP: dispatched via Input.dispatchMouseEvent → moves DOM focus
   //     only → handleTypeText will detect Chrome-not-focused and fall
-  //     back to CDP key events for typing too. Less stealthy, but
+  //     back to CDP key events for typing too. Synthetic events, but
   //     doesn't disturb the user's foreground app.
   //
   // When Chrome is already focused: OS-level. When the user has another

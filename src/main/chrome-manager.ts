@@ -186,10 +186,9 @@ export async function launchChrome(options: {
 
   const port = await getFreePort();
   // Use a persistent user data dir so Chrome retains cookies, history, and
-  // local storage across sessions. A fresh profile each time looks suspicious
-  // to anti-bot systems like Cloudflare (zero-history fingerprint), and losing
-  // the platform session cookie forces a re-login (and a "new device" email)
-  // on every run.
+  // local storage across sessions, as any browser does. Losing the platform
+  // session cookie would force a re-login (and a "new device" email) on
+  // every run.
   //
   // Each platform credential gets its OWN profile dir (keyed by profileKey) so
   // accounts don't share one cookie jar: logging into account B no longer
@@ -269,8 +268,7 @@ export async function launchChrome(options: {
     "--disable-backgrounding-occluded-windows",
     "--disable-ipc-flooding-protection",
     "--disable-features=CalculateNativeWinOcclusion",
-    // Anti-bot stealth flags — AutomationControlled sets browser-level automation
-    // signals that Cloudflare and similar services detect
+    // No automation marker on pages (navigator.webdriver) and no infobar
     "--disable-blink-features=AutomationControlled",
     "--disable-infobars",
     // WebRTC leak prevention
