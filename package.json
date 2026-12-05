@@ -27,14 +27,14 @@
     "release": "scripts/release.sh"
   },
   "dependencies": {
-    "ws": "^8.23.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
-    "@yao-pkg/pkg": "^6.26.0",
+    "@yao-pkg/pkg": "^6.26.1",
     "esbuild": "^0.28.2",
-    "oxlint": "^1.95.0",
+    "oxlint": "^1.96.0",
     "prettier": "^3.10.1",
     "prettier-plugin-svelte": "^4.2.0",
     "tsx": "^4.23.15",
