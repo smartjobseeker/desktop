@@ -25,7 +25,7 @@ const STABLE = {
   identifier: "com.smartjobseeker.desktop",
   productName: "Smart Job Seeker",
   windowTitle: "Smart Job Seeker",
-  updaterEndpoint: "https://github.com/gitaarik/sjs-desktop/releases/latest/download/latest.json",
+  updaterEndpoint: "https://github.com/smartjobseeker/desktop/releases/latest/download/latest.json",
 };
 
 const BETA = {
@@ -33,7 +33,7 @@ const BETA = {
   productName: "Smart Job Seeker Beta",
   windowTitle: "Smart Job Seeker Beta",
   updaterEndpoint:
-    "https://github.com/gitaarik/sjs-desktop/releases/download/beta-latest/latest.json",
+    "https://github.com/smartjobseeker/desktop/releases/download/beta-latest/latest.json",
 };
 
 const undo = process.argv.includes("--undo");

@@ -105,9 +105,9 @@ struct UpdateInfo {
 async fn check_for_update(app: AppHandle, channel: String) -> Result<Option<UpdateInfo>, String> {
     let endpoint: url::Url = match channel.as_str() {
         "beta" => {
-            "https://github.com/gitaarik/sjs-desktop/releases/download/beta-latest/latest.json"
+            "https://github.com/smartjobseeker/desktop/releases/download/beta-latest/latest.json"
         }
-        _ => "https://github.com/gitaarik/sjs-desktop/releases/latest/download/latest.json",
+        _ => "https://github.com/smartjobseeker/desktop/releases/latest/download/latest.json",
     }
     .parse()
     .map_err(|e| format!("{e}"))?;
@@ -134,9 +134,9 @@ async fn check_for_update(app: AppHandle, channel: String) -> Result<Option<Upda
 async fn download_and_install_update(app: AppHandle, channel: String) -> Result<(), String> {
     let endpoint: url::Url = match channel.as_str() {
         "beta" => {
-            "https://github.com/gitaarik/sjs-desktop/releases/download/beta-latest/latest.json"
+            "https://github.com/smartjobseeker/desktop/releases/download/beta-latest/latest.json"
         }
-        _ => "https://github.com/gitaarik/sjs-desktop/releases/latest/download/latest.json",
+        _ => "https://github.com/smartjobseeker/desktop/releases/latest/download/latest.json",
     }
     .parse()
     .map_err(|e| format!("{e}"))?;

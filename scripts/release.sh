@@ -184,4 +184,4 @@ echo "    Meta-repo updated"
 
 echo ""
 echo "Released $NEW_TAG"
-echo "GitHub Actions will build the binaries: https://github.com/gitaarik/sjs-desktop/actions"
+echo "GitHub Actions will build the binaries: https://github.com/smartjobseeker/desktop/actions"
