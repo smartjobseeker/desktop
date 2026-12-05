@@ -50,7 +50,7 @@ fn update_tray_state(
 
     let status_text = match status.as_str() {
         "connected" => "Status: Connected",
-        "scraping" => "Status: Scraping",
+        "scraping" => "Status: Importing jobs",
         "connecting" => "Status: Connecting...",
         "authenticating" => "Status: Authenticating...",
         "reconnecting" => "Status: Reconnecting...",
@@ -166,7 +166,7 @@ async fn download_and_install_update(app: AppHandle, channel: String) -> Result<
 fn update_tray_tooltip(app: &AppHandle, status: &str) {
     let tooltip = match status {
         "connected" => "SJS - Connected",
-        "scraping" => "SJS - Scraping...",
+        "scraping" => "SJS - Importing jobs...",
         "connecting" | "authenticating" => "SJS - Connecting...",
         "reconnecting" => "SJS - Reconnecting...",
         "disconnected" => "SJS - Disconnected",
@@ -192,7 +192,8 @@ pub fn run() {
         ])
         .setup(|app| {
             // Build tray menu
-            let show_i = MenuItem::with_id(app, "show", "Open Local Scraper", true, None::<&str>)?;
+            let show_i =
+                MenuItem::with_id(app, "show", "Open Smart Job Seeker", true, None::<&str>)?;
             let chrome_i = MenuItem::with_id(app, "chrome", "Open Browser", false, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let status_i =

@@ -112,7 +112,7 @@ jobs:
 
         ## Build from source
 
-        See [BUILD.md](https://github.com/gitaarik/sjs-desktop/blob/main/BUILD.md) for instructions.
+        See [BUILD.md](https://github.com/smartjobseeker/desktop/blob/main/BUILD.md) for instructions.
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

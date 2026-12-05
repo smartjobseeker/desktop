@@ -20,8 +20,8 @@ xcode-select --install
 sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdotool
 ```
 
-`xdotool` is a runtime dependency: the sidecar uses it to inject real X11
-keystrokes (instead of CDP-injected events, which some sites fingerprint).
+`xdotool` is a runtime dependency: the sidecar uses it to send keystrokes and
+clicks as real X11 input.
 The .deb / .rpm bundles declare it as a hard dep, but you'll also need it
 locally during `npm run dev`.
 
@@ -44,8 +44,8 @@ when typing into the live browser, falling back to CDP if unavailable:
 ## Build
 
 ```bash
-git clone https://github.com/gitaarik/sjs-desktop.git
-cd sjs-desktop
+git clone https://github.com/smartjobseeker/desktop.git
+cd desktop
 
 # Install dependencies
 npm install

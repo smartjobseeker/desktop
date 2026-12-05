@@ -120,7 +120,7 @@ function handleConfigure(cmd: ConfigureCommand): void {
 async function handleOpenChrome(): Promise<void> {
   const tunnelStatus = getStatus();
   if (tunnelStatus !== "disconnected") {
-    emitError("Cannot open debug browser while scraper is connected");
+    emitError("Cannot open the browser while the device is connected. Disconnect first.");
     return;
   }
   if (debugChrome) {

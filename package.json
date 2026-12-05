@@ -2,7 +2,7 @@
   "name": "sjs-desktop",
   "productName": "Smart Job Seeker",
   "version": "0.4.3-beta.4",
-  "description": "Desktop app for Smart Job Seeker — runs Chrome locally for scraping with real residential IP",
+  "description": "Desktop app for Smart Job Seeker: runs job imports in a browser on your own device",
   "main": "dist/main/index.js",
   "scripts": {
     "dev": "npx tsx src/main/index.ts",

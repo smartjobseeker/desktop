@@ -380,7 +380,7 @@
   $: statusLabel =
     {
       connected: "Connected",
-      scraping: "Scraping",
+      scraping: "Importing jobs",
       connecting: "Connecting...",
       authenticating: "Authenticating...",
       reconnecting: "Reconnecting...",
