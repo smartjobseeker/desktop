@@ -10,6 +10,7 @@ import http from "http";
 import { spawn } from "child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { launchChrome } from "./chrome-manager";
+import { adoptSharedProfile, rememberProfileKey } from "./chrome-profile-dir";
 import { createCdpBridge } from "./cdp-bridge";
 import type { AppConfig } from "./config";
 import type { ClientMessage, ServerMessage } from "./protocol";
@@ -349,13 +350,20 @@ async function handleStartSession(config: {
 
     // Launch Chrome
     log("Launching Chrome...");
+    const profileKey =
+      typeof config.profileId === "number" ? `profile-${config.profileId}` : undefined;
+    // Sign-ins made through "Open Browser" before the first import go with
+    // the first profile that runs here, and "Open Browser" opens this
+    // profile from now on (chrome-profile-dir.ts).
+    adoptSharedProfile(profileKey, { log });
+    rememberProfileKey(profileKey);
     currentChromeSession = await launchChrome({
       headed: showBrowserWindow && (config.headed ?? true),
       // Per-credential profile dir so each platform account keeps its own
       // cookies / remember-me state and Chrome doesn't present every account
       // as the same logged-out device. Falls back to the shared dir when the
       // server doesn't send a profile id (see chrome-manager).
-      profileKey: typeof config.profileId === "number" ? `profile-${config.profileId}` : undefined,
+      profileKey,
       // Pin a stable window size so the CSS viewport doesn't vary with
       // whatever the user's WM happened to restore. A common laptop size,
       // which pages lay out for predictably.

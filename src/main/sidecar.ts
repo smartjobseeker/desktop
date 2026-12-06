@@ -10,6 +10,7 @@ import { loadConfig, saveConfig, type AppConfig } from "./config";
 import { APP_VERSION, connect, disconnect, getStatus } from "./tunnel-client";
 import { ensureChromeForTesting, getInstalledVersion } from "./chrome-for-testing";
 import { launchChrome, type ChromeSession } from "./chrome-manager";
+import { lastProfileKey } from "./chrome-profile-dir";
 import readline from "readline";
 
 // ============================================================================
@@ -134,7 +135,10 @@ async function handleOpenChrome(): Promise<void> {
 
   try {
     emitLog("Opening debug browser...");
-    debugChrome = await launchChrome({ headed: true });
+    // The profile imports run in, so a sign-in made here is one they find.
+    // Before any import has run there is none yet; the first import then
+    // takes this one over (chrome-profile-dir.ts).
+    debugChrome = await launchChrome({ headed: true, profileKey: lastProfileKey() });
     emit({ type: "chromeDebug", open: true });
     emitLog("Debug browser opened");
 

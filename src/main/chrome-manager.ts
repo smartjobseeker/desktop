@@ -11,6 +11,7 @@ import path from "path";
 import os from "os";
 import fs from "fs";
 import { getInstalledChromePath } from "./chrome-for-testing";
+import { profileDirFor } from "./chrome-profile-dir";
 
 export interface ChromeSession {
   /** Chrome's CDP WebSocket URL */
@@ -193,14 +194,10 @@ export async function launchChrome(options: {
   // Each platform credential gets its OWN profile dir (keyed by profileKey) so
   // accounts don't share one cookie jar: logging into account B no longer
   // clobbers account A's session, and each account keeps its own remember-me
-  // cookie. Falls back to the legacy shared dir when no key is supplied (e.g.
-  // the debug Chrome, or older servers that don't send a profile id).
-  const safeKey = options.profileKey?.replace(/[^a-zA-Z0-9_-]/g, "") || "";
-  const userDataDir =
-    options.userDataDir ||
-    (safeKey
-      ? path.join(os.homedir(), ".sjs", "chrome-profiles", safeKey)
-      : path.join(os.homedir(), ".sjs", "chrome-user-data"));
+  // cookie. Falls back to the shared dir when no key is supplied (older
+  // servers that don't send a profile id, or "Open Browser" before any import
+  // has run). See chrome-profile-dir.ts.
+  const userDataDir = options.userDataDir || profileDirFor(options.profileKey);
 
   // Ensure the user data dir and Default profile exist
   const defaultProfileDir = path.join(userDataDir, "Default");
