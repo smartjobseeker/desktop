@@ -321,6 +321,15 @@ function send(msg: ClientMessage): void {
   conn?.send(msg);
 }
 
+/**
+ * The "Show browser window" setting of this device, as it was when it
+ * connected. The server asks for a visible window with every session, and
+ * until this was read here its word was the only one: the checkbox was saved
+ * and nothing looked at it. It is this person's machine, so a window they
+ * switched off stays off whatever the server asks.
+ */
+let showBrowserWindow = true;
+
 async function handleStartSession(config: {
   startUrl?: string;
   headed?: boolean;
@@ -341,7 +350,7 @@ async function handleStartSession(config: {
     // Launch Chrome
     log("Launching Chrome...");
     currentChromeSession = await launchChrome({
-      headed: config.headed ?? true,
+      headed: showBrowserWindow && (config.headed ?? true),
       // Per-credential profile dir so each platform account keeps its own
       // cookies / remember-me state and Chrome doesn't present every account
       // as the same logged-out device. Falls back to the shared dir when the
@@ -2659,7 +2668,7 @@ function handleMessage(msg: ServerMessage): void {
   switch (msg.type) {
     case "startSession":
       log(
-        `   Config: headed=${msg.config.headed ?? true}, startUrl=${msg.config.startUrl || "(none)"}, profileId=${msg.config.profileId ?? "(none)"}`,
+        `   Config: headed=${showBrowserWindow && (msg.config.headed ?? true)}, startUrl=${msg.config.startUrl || "(none)"}, profileId=${msg.config.profileId ?? "(none)"}`,
       );
       enqueueLifecycle("startSession", () => handleStartSession(msg.config));
       break;
@@ -2821,6 +2830,7 @@ function handleMessage(msg: ServerMessage): void {
 
 export function connect(config: AppConfig, eventHandlers?: TunnelClientEvents): void {
   events = eventHandlers || {};
+  showBrowserWindow = config.headed !== false;
 
   if (!config.serverUrl || !config.apiToken) {
     log("ERROR:Server URL and API token are required");
