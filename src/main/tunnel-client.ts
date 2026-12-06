@@ -2823,25 +2823,68 @@ function handleMessage(msg: ServerMessage): void {
       // These are handled by the CDP bridge listener
       break;
 
+    // Two requests the server makes of a browser image and this app cannot
+    // serve. Both were unhandled, so the page that asked waited for its
+    // timeout and showed a generic failure. Answer at once, with the reason.
+    case "openPage":
+      conn?.send({
+        type: "openPageResponse",
+        requestId: msg.requestId,
+        success: false,
+        error: 'This device runs the desktop app. Use "Open Browser" in the app on that device.',
+      });
+      break;
+
+    case "startVnc":
+      conn?.send({
+        type: "vncError",
+        error:
+          "The desktop app has no live view. Its browser window opens on the device's own screen.",
+      });
+      break;
+
+    case "stopVnc":
+      break;
+
     default:
       log(` ⬇ Unknown message type: ${(msg as { type: string }).type}`);
   }
 }
 
+/** The server and key the current `conn` was built with. */
+let connTarget = "";
+
 export function connect(config: AppConfig, eventHandlers?: TunnelClientEvents): void {
   events = eventHandlers || {};
   showBrowserWindow = config.headed !== false;
 
-  if (!config.serverUrl || !config.apiToken) {
+  // A key pasted with a space or a line break around it is refused as a wrong
+  // key. The settings form checks the trimmed value, so send the trimmed value.
+  const serverUrl = config.serverUrl?.trim();
+  const apiToken = config.apiToken?.trim();
+
+  if (!serverUrl || !apiToken) {
     log("ERROR:Server URL and API token are required");
     events.onError?.("Server URL and API token are required");
     return;
   }
 
+  // The connection keeps the server and key it was built with. Without this a
+  // corrected key was saved and the old one was sent again until the app was
+  // restarted.
+  const target = `${serverUrl}\n${apiToken}\n${config.autoReconnect}`;
+  if (conn && target !== connTarget) {
+    conn.disconnect();
+    conn = null;
+    cloudLogsEnabled = false;
+    stopSession().catch(() => {});
+  }
+
   if (!conn) {
+    connTarget = target;
     conn = new TunnelConnection({
-      serverUrl: config.serverUrl,
-      auth: { token: config.apiToken, version: APP_VERSION },
+      serverUrl,
+      auth: { token: apiToken, version: APP_VERSION },
       autoReconnect: config.autoReconnect,
       log,
       onStatusChange: (s) => setStatus(s),

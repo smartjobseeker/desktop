@@ -65,7 +65,20 @@ export function createCdpBridge(options: CdpBridgeOptions): Promise<CdpBridge> {
       // nobody resumes user-opened tabs, so they hang. We give the server 500ms
       // to handle each new target; if it doesn't, we resume it ourselves.
       const pendingTargets = new Map<string, NodeJS.Timeout>();
-      let nextResumeId = 1_000_000; // high IDs to avoid collisions with server
+      let nextResumeId = 1_000_000;
+
+      // Ids of commands THIS bridge sent on Playwright's CDP socket.
+      //
+      // The auto-resume below is our own command, not a relayed one, but Chrome
+      // replies to it on the same socket and everything Chrome says is forwarded
+      // to the server. Playwright then receives a reply to a request it never
+      // issued, finds no pending callback, and throws a bare "Assertion error"
+      // from CRSession._onMessage, which ends the run. The high starting number
+      // avoids colliding with Playwright's ids, which was never the problem:
+      // Playwright rejects any id it did not issue. So the reply is swallowed
+      // here. The browser image has done this since its run 1044
+      // (browser repo, src/cdp-bridge.ts); this is the same fix.
+      const selfIssuedIds = new Set<number>();
 
       // Server → Chrome: relay CDP messages from tunnel to Chrome
       const tunnelHandler = (rawData: WebSocket.RawData) => {
@@ -139,6 +152,16 @@ export function createCdpBridge(options: CdpBridgeOptions): Promise<CdpBridge> {
         if (!isBinary) {
           try {
             const cdp = JSON.parse(data.toString());
+
+            // Swallow the reply to a command we issued ourselves (see
+            // selfIssuedIds). Only replies carry an id; events do not, so this
+            // cannot drop an event.
+            if (typeof cdp.id === "number" && selfIssuedIds.has(cdp.id)) {
+              selfIssuedIds.delete(cdp.id);
+              console.log(`[CDP Bridge] Swallowed reply to our own command (id ${cdp.id})`);
+              return;
+            }
+
             if (
               cdp.method === "Target.attachedToTarget" &&
               cdp.params?.waitingForDebugger &&
@@ -150,8 +173,10 @@ export function createCdpBridge(options: CdpBridgeOptions): Promise<CdpBridge> {
               const timer = setTimeout(() => {
                 pendingTargets.delete(sessionId);
                 if (chromeWs.readyState === WebSocket.OPEN) {
+                  const resumeId = nextResumeId++;
+                  selfIssuedIds.add(resumeId);
                   const resumeMsg = JSON.stringify({
-                    id: nextResumeId++,
+                    id: resumeId,
                     method: "Runtime.runIfWaitingForDebugger",
                     sessionId,
                   });
@@ -199,6 +224,9 @@ export function createCdpBridge(options: CdpBridgeOptions): Promise<CdpBridge> {
           clearInterval(statsInterval);
           for (const timer of pendingTargets.values()) clearTimeout(timer);
           pendingTargets.clear();
+          // A resume whose reply never arrived would otherwise sit here for the
+          // life of the process.
+          selfIssuedIds.clear();
           tunnelWs.removeListener("message", tunnelHandler);
           if (chromeWs.readyState === WebSocket.OPEN) {
             chromeWs.close();

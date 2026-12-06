@@ -13,6 +13,11 @@ npm run typecheck
 npm run lint
 npm run format:check
 
+# The connection lifecycle, the bridge to the browser's debugging socket and
+# the client's own answers, against WebSocket servers on local ports. No
+# browser is started.
+npm test
+
 # The Svelte UI, which the root tsconfig excludes and nothing else checked:
 # svelte-check type-checks App.svelte and main.ts and fails on any warning.
 ( cd src/ui && npm run check )

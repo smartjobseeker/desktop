@@ -96,10 +96,14 @@ function handleConfigure(cmd: ConfigureCommand): void {
   if (cmd.server !== undefined) {
     config.server = cmd.server;
   }
-  config.serverUrl = cmd.serverUrl;
-  config.apiToken = cmd.apiToken;
+  // Trimmed where they are stored: a key pasted with a space or a line break
+  // around it is otherwise refused as a wrong key.
+  config.serverUrl = cmd.serverUrl.trim();
+  config.apiToken = cmd.apiToken.trim();
   if (cmd.apiTokens !== undefined) {
-    config.apiTokens = cmd.apiTokens;
+    config.apiTokens = Object.fromEntries(
+      Object.entries(cmd.apiTokens).map(([server, token]) => [server, token.trim()]),
+    );
   }
   if (cmd.autoConnect !== undefined) {
     config.autoConnect = cmd.autoConnect;
