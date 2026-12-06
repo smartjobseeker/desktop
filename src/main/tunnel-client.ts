@@ -11,7 +11,14 @@ import { spawn } from "child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { launchChrome } from "./chrome-manager";
 import { adoptSharedProfile, rememberProfileKey } from "./chrome-profile-dir";
-import { foregroundCheckPowerShell, frontAppCheckAppleScript } from "./front-app-guard";
+import {
+  NOT_FRONT,
+  foregroundCheckPowerShell,
+  frontAppCheckAppleScript,
+  frontAppCheckJxa,
+  stoppedNotFront,
+} from "./front-app-guard";
+import { cgEventClickScript, sendInputClickScript } from "./os-click-scripts";
 import { createCdpBridge } from "./cdp-bridge";
 import type { AppConfig } from "./config";
 import type { ClientMessage, ServerMessage } from "./protocol";
@@ -1643,59 +1650,9 @@ function clickViaCgEvent(
   path: { x: number; y: number }[],
   button: "left" | "middle" | "right",
   modifiers: string[] = [],
+  frontCheck: string,
 ): Promise<void> {
-  // Map modifier names to virtual key codes used by CGEventCreateKeyboardEvent.
-  // Reference: HIToolbox/Events.h.
-  const keyCodes: Record<string, number> = {
-    Control: 0x3b, // kVK_Control
-    Shift: 0x38, // kVK_Shift
-    Alt: 0x3a, // kVK_Option
-    Meta: 0x37, // kVK_Command
-  };
-  const buttonName = button === "left" ? "Left" : button === "right" ? "Right" : "Other"; // middle uses Other + button number 2
-  const cgButtonConst =
-    button === "left"
-      ? "kCGMouseButtonLeft"
-      : button === "right"
-        ? "kCGMouseButtonRight"
-        : "kCGMouseButtonCenter";
-
-  const modKeys = modifiers.map((m) => keyCodes[m]).filter((c): c is number => c !== undefined);
-
-  const moves = path
-    .map(
-      (p) =>
-        `post($.kCGEventMouseMoved, ${Math.round(p.x)}, ${Math.round(p.y)}, $.${cgButtonConst});`,
-    )
-    .join("\n");
-
-  const lastPoint = path[path.length - 1] ?? { x: 0, y: 0 };
-  const lx = Math.round(lastPoint.x);
-  const ly = Math.round(lastPoint.y);
-
-  // JXA script. The ObjC bridge accepts plain {x, y} as CGPoint when the
-  // function signature expects one — that's how struct passing works in JXA.
-  const script = `
-    ObjC.import("CoreGraphics");
-    function post(type, x, y, btn) {
-      const ev = $.CGEventCreateMouseEvent($(), type, { x: x, y: y }, btn);
-      $.CGEventPost($.kCGHIDEventTap, ev);
-    }
-    function postKey(keyCode, down) {
-      const ev = $.CGEventCreateKeyboardEvent($(), keyCode, down);
-      $.CGEventPost($.kCGHIDEventTap, ev);
-    }
-    ${modKeys.map((k) => `postKey(${k}, true);`).join("\n")}
-    ${moves}
-    post($.kCGEventMouseMoved, ${lx}, ${ly}, $.${cgButtonConst});
-    post($.kCGEvent${buttonName}MouseDown, ${lx}, ${ly}, $.${cgButtonConst});
-    post($.kCGEvent${buttonName}MouseUp, ${lx}, ${ly}, $.${cgButtonConst});
-    ${modKeys
-      .slice()
-      .reverse()
-      .map((k) => `postKey(${k}, false);`)
-      .join("\n")}
-  `;
+  const script = cgEventClickScript(path, button, modifiers, frontCheck);
 
   return new Promise((resolve, reject) => {
     const proc = spawn("osascript", ["-l", "JavaScript", "-e", script], {
@@ -1730,56 +1687,9 @@ function clickViaSendInput(
   path: { x: number; y: number }[],
   button: "left" | "middle" | "right",
   modifiers: string[] = [],
+  frontCheck: string,
 ): Promise<void> {
-  // SetCursorPos on a DPI-aware process expects physical px. The caller
-  // (handleClickAt) is responsible for scaling CSS px → physical px before
-  // calling this — typically `path.map(p => ({ x: p.x * dpr, y: p.y * dpr }))`.
-  // Untested on HiDPI Windows; if it lands wrong, the cleanest fix is to
-  // adopt an empirical measurement like the Linux path uses, not to
-  // re-introduce dpr math in `pageToScreen`.
-  // mouse_event flags
-  const flags: Record<"left" | "middle" | "right", { down: number; up: number }> = {
-    left: { down: 0x0002, up: 0x0004 },
-    middle: { down: 0x0020, up: 0x0040 },
-    right: { down: 0x0008, up: 0x0010 },
-  };
-  const f = flags[button];
-
-  // Virtual-key codes for keybd_event
-  const vkCodes: Record<string, number> = {
-    Control: 0x11,
-    Shift: 0x10,
-    Alt: 0x12,
-    Meta: 0x5b,
-  };
-  const KEYEVENTF_KEYUP = 0x0002;
-  const modVks = modifiers.map((m) => vkCodes[m]).filter((v): v is number => v !== undefined);
-
-  const moveLines = path
-    .map((p) => `[Mouse]::SetCursorPos(${Math.round(p.x)}, ${Math.round(p.y)})`)
-    .join("\n");
-
-  const ps = `
-    Add-Type @"
-    using System;
-    using System.Runtime.InteropServices;
-    public class Mouse {
-      [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
-      [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, IntPtr dwExtraInfo);
-      [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, IntPtr dwExtraInfo);
-    }
-    "@
-    ${modVks.map((vk) => `[Mouse]::keybd_event(${vk}, 0, 0, [IntPtr]::Zero)`).join("\n")}
-    ${moveLines}
-    [Mouse]::mouse_event(${f.down}, 0, 0, 0, [IntPtr]::Zero)
-    Start-Sleep -Milliseconds 30
-    [Mouse]::mouse_event(${f.up}, 0, 0, 0, [IntPtr]::Zero)
-    ${modVks
-      .slice()
-      .reverse()
-      .map((vk) => `[Mouse]::keybd_event(${vk}, 0, ${KEYEVENTF_KEYUP}, [IntPtr]::Zero)`)
-      .join("\n")}
-  `;
+  const ps = sendInputClickScript(path, button, modifiers, frontCheck);
 
   return new Promise((resolve, reject) => {
     const proc = spawn("powershell", ["-NoProfile", "-Command", ps], {
@@ -1795,6 +1705,23 @@ function clickViaSendInput(
       else reject(new Error(`powershell click exit ${code}: ${stderr.trim()}`));
     });
   });
+}
+
+/**
+ * Why an OS-level click is not to be tried on this system, or null when it is.
+ *
+ * Windows: the click script never ran there before 2026-12 (it was not valid
+ * PowerShell, see `sendInputClickScript`), so every click at coordinates
+ * failed. The script is repaired but has not clicked anything on a Windows
+ * machine yet, and it moves the real cursor, so it stays off until someone
+ * has watched it land: clicks go through the browser instead.
+ * `SJS_WINDOWS_OS_CLICK=1` turns it on for that test.
+ */
+function osClickUnavailable(): string | null {
+  if (process.platform === "win32" && process.env.SJS_WINDOWS_OS_CLICK !== "1") {
+    return "OS-level click not verified on Windows yet (SJS_WINDOWS_OS_CLICK=1 turns it on)";
+  }
+  return null;
 }
 
 /**
@@ -1817,9 +1744,23 @@ function clickViaOsLevel(
   modifiers: string[] = [],
 ): Promise<void> {
   if (process.platform === "linux") return clickViaXdotool(path, button, modifiers);
-  if (process.platform === "darwin") return clickViaCgEvent(path, button, modifiers);
-  if (process.platform === "win32") return clickViaSendInput(path, button, modifiers);
-  return Promise.reject(new Error(`Unsupported platform: ${process.platform}`));
+  if (process.platform !== "darwin" && process.platform !== "win32") {
+    return Promise.reject(new Error(`Unsupported platform: ${process.platform}`));
+  }
+  // macOS / Windows: the click script itself checks that the browser is the
+  // app in front, before its first event, and stops with NOT_FRONT otherwise.
+  // Linux asks the window system in the callers instead. With no browser
+  // process to compare with, stop the same way, so the callers click through
+  // the browser.
+  let pid: number;
+  try {
+    pid = browserPid();
+  } catch {
+    return Promise.reject(new Error(`${NOT_FRONT}: no browser process to check`));
+  }
+  return process.platform === "darwin"
+    ? clickViaCgEvent(path, button, modifiers, frontAppCheckJxa(pid))
+    : clickViaSendInput(path, button, modifiers, foregroundCheckPowerShell(pid));
 }
 
 /**
@@ -1967,7 +1908,9 @@ async function handleClickElement(
         throw new Error("middle-click via CDP not supported when Chrome is not focused");
       }
     }
-    if (!skipOsClickLinux)
+    const osClickOff = osClickUnavailable();
+    if (osClickOff) log(`${osClickOff}, clicking via CDP`);
+    if (!skipOsClickLinux && !osClickOff)
       try {
         const { bounds } = await cdpCall<{
           bounds: { left?: number; top?: number; width: number; height: number };
@@ -1996,6 +1939,13 @@ async function handleClickElement(
         return; // skip the CDP click path below
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        // macOS / Windows: the browser was not the app in front. Same rule as
+        // on Linux above: no synthesized middle-click, fail fast instead.
+        if (button === "middle" && stoppedNotFront(err)) {
+          throw new Error("middle-click via CDP not supported when Chrome is not focused", {
+            cause: err,
+          });
+        }
         log(`OS-level click failed (${msg}), falling back to CDP`);
       }
 
@@ -2186,9 +2136,14 @@ async function handleClickAt(
       decisionReason = "Chrome not focused + keepMinimized → CDP";
     }
   } else {
-    // macOS / Windows: handled by clickViaOsLevel itself; assume focused.
-    useOsLevel = true;
-    decisionReason = `${process.platform}: assume foreground`;
+    // macOS / Windows: the click script checks, right before its first event,
+    // that the browser is the app in front; when it is not, the click goes
+    // through CDP below. Nothing brings the browser to the front here.
+    const osClickOff = osClickUnavailable();
+    useOsLevel = osClickOff === null;
+    decisionReason = osClickOff
+      ? `${process.platform}: ${osClickOff} → CDP`
+      : `${process.platform}: OS-level if the browser is in front`;
   }
   log(`clickAt decision: useOsLevel=${useOsLevel} (${decisionReason})`);
 
@@ -2299,8 +2254,20 @@ async function handleClickAt(
       // scale factors from xdotool's own getwindowgeometry; we don't trust
       // dpr-based assumptions across display-server configurations.
       const osPath = await convertCssPathToOsUnits(cssScreenPath, win, dpr);
-      await clickViaOsLevel(osPath, button, modifiers ?? []);
-      return;
+      try {
+        await clickViaOsLevel(osPath, button, modifiers ?? []);
+        return;
+      } catch (err) {
+        // macOS / Windows only: the script stopped before clicking because
+        // another app was in front (or it could not ask). Click through the
+        // browser instead; the typing that follows makes the same check and
+        // goes the same way. Any other failure is still an error.
+        if (!stoppedNotFront(err)) throw err;
+        useOsLevel = false;
+        log(
+          `clickAt: no OS-level click (${err instanceof Error ? err.message : String(err)}), clicking via CDP`,
+        );
+      }
     }
 
     // CDP fallback. DOM focus moves to the element (so subsequent CDP
