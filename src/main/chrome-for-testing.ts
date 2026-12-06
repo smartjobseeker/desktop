@@ -3,7 +3,11 @@
  *
  * Downloads and manages a bundled Chrome for Testing binary so users
  * don't need Chrome installed. The binary is identical to regular Chrome
- * (same user agent, codecs and TLS stack) but doesn't auto-update.
+ * (same user agent, codecs and TLS stack) but doesn't update itself, so this
+ * module does it: `updateChromeForTesting` looks for a newer stable version
+ * once a day and swaps it in while no browser is running. Until that existed
+ * a device kept the version of the day it was installed, for good, and
+ * visited sites with the user's sign-ins in a browser months behind on fixes.
  */
 
 import fs from "fs";
@@ -20,7 +24,12 @@ interface CfTMetadata {
   platform: string;
   downloadedAt: string;
   chromePath: string;
+  /** When a newer version was last looked for. Absent on installs from before the update check. */
+  checkedAt?: string;
 }
+
+/** How often a newer version is looked for. */
+const UPDATE_CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Get the platform key for Chrome for Testing downloads.
@@ -99,6 +108,17 @@ function readMetadata(installDir: string): CfTMetadata | null {
  */
 function writeMetadata(installDir: string, meta: CfTMetadata): void {
   fs.writeFileSync(path.join(installDir, "metadata.json"), JSON.stringify(meta, null, 2));
+}
+
+/** Whether dotted version `candidate` is higher than `installed`, part by part as numbers. */
+export function isNewerVersion(candidate: string, installed: string): boolean {
+  const a = candidate.split(".").map((part) => parseInt(part, 10) || 0);
+  const b = installed.split(".").map((part) => parseInt(part, 10) || 0);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff > 0;
+  }
+  return false;
 }
 
 /**
@@ -227,6 +247,141 @@ export async function ensureChromeForTesting(
   }
 
   return downloadChromeForTesting(onProgress);
+}
+
+// ============================================================================
+// Updates
+// ============================================================================
+
+export type ChromeUpdateResult =
+  /** Nothing is installed; `ensureChromeForTesting` installs. */
+  | "not-installed"
+  /** Nothing newer, or it is not time to look again, or looking failed. */
+  | "current"
+  /** A newer version is in place. */
+  | "updated"
+  /** A newer version is downloaded and waits for the running browser to close. */
+  | "staged";
+
+export interface ChromeUpdateOptions {
+  /**
+   * False while a browser started from this copy is running. Its files cannot
+   * be replaced under it: Windows refuses, and elsewhere the next process the
+   * running browser starts would be missing its program.
+   */
+  canReplace: () => boolean;
+  log?: (message: string) => void;
+  /** For tests: the install directory, the two network calls and the clock. */
+  installDir?: string;
+  fetchLatest?: () => Promise<{ version: string; downloadUrl: string }>;
+  download?: (url: string, destPath: string) => Promise<void>;
+  now?: () => number;
+}
+
+let updateInFlight: Promise<ChromeUpdateResult> | null = null;
+
+/**
+ * Move the installed browser to the latest stable version when there is one.
+ *
+ * Looks at most once a day. The new version is downloaded and unpacked next
+ * to the installed one (`incoming/`) and takes its place by two renames, and
+ * only while `canReplace()` says no browser is running; otherwise it stays
+ * staged and the next call finishes the job without downloading again.
+ *
+ * Never throws and never leaves the device without a browser: whatever fails
+ * (no network, a broken download, a directory in use), the installed version
+ * stays where it is and the next call tries again.
+ */
+export function updateChromeForTesting(options: ChromeUpdateOptions): Promise<ChromeUpdateResult> {
+  // One at a time: the timer and an app start can ask at the same moment.
+  updateInFlight ??= runUpdate(options).finally(() => {
+    updateInFlight = null;
+  });
+  return updateInFlight;
+}
+
+async function runUpdate(options: ChromeUpdateOptions): Promise<ChromeUpdateResult> {
+  const installDir = options.installDir ?? getCfTInstallDir();
+  const now = options.now ?? Date.now;
+  const log = options.log ?? (() => {});
+  const incoming = path.join(installDir, "incoming");
+  const stagedFile = path.join(incoming, "staged.json");
+
+  try {
+    const meta = readMetadata(installDir);
+    if (!meta || !fs.existsSync(getChromeBinaryPath(installDir))) return "not-installed";
+
+    // A version downloaded earlier that could not be put in place then.
+    let staged: string | null = null;
+    try {
+      staged = (JSON.parse(fs.readFileSync(stagedFile, "utf-8")) as { version: string }).version;
+    } catch {
+      /* nothing staged */
+    }
+    if (staged && !isNewerVersion(staged, meta.version)) {
+      fs.rmSync(incoming, { recursive: true, force: true });
+      staged = null;
+    }
+
+    if (!staged) {
+      const lastChecked = meta.checkedAt ? Date.parse(meta.checkedAt) : 0;
+      if (now() - lastChecked < UPDATE_CHECK_EVERY_MS) return "current";
+
+      const latest = await (options.fetchLatest ?? fetchLatestVersion)();
+      writeMetadata(installDir, { ...meta, checkedAt: new Date(now()).toISOString() });
+      if (!isNewerVersion(latest.version, meta.version)) return "current";
+
+      log(`Browser update: downloading ${latest.version} (installed: ${meta.version})`);
+      fs.rmSync(incoming, { recursive: true, force: true });
+      fs.mkdirSync(incoming, { recursive: true });
+      const zipPath = path.join(incoming, "chrome.zip");
+      await (options.download ?? downloadFile)(latest.downloadUrl, zipPath);
+      await extractZip(zipPath, incoming);
+      fs.rmSync(zipPath, { force: true });
+      const stagedBinary = getChromeBinaryPath(incoming);
+      if (!fs.existsSync(stagedBinary)) {
+        throw new Error(`the download holds no browser at ${stagedBinary}`);
+      }
+      if (os.platform() !== "win32") fs.chmodSync(stagedBinary, 0o755);
+      fs.writeFileSync(stagedFile, JSON.stringify({ version: latest.version }));
+      staged = latest.version;
+    }
+
+    if (!options.canReplace()) {
+      log(`Browser update: ${staged} is ready and goes in once the browser is closed`);
+      return "staged";
+    }
+
+    // Two renames, so the browser is whole before and after. Nothing between
+    // them awaits, so no import can start a browser halfway.
+    const platformDir = `chrome-${getPlatform()}`;
+    const current = path.join(installDir, platformDir);
+    const previous = path.join(installDir, "previous");
+    fs.rmSync(previous, { recursive: true, force: true });
+    fs.renameSync(current, previous);
+    try {
+      fs.renameSync(path.join(incoming, platformDir), current);
+    } catch (err) {
+      fs.renameSync(previous, current);
+      throw err;
+    }
+    writeMetadata(installDir, {
+      version: staged,
+      platform: getPlatform(),
+      downloadedAt: new Date(now()).toISOString(),
+      checkedAt: new Date(now()).toISOString(),
+      chromePath: getChromeBinaryPath(installDir),
+    });
+    fs.rmSync(previous, { recursive: true, force: true });
+    fs.rmSync(incoming, { recursive: true, force: true });
+    log(`Browser update: now on ${staged}`);
+    return "updated";
+  } catch (err) {
+    log(
+      `Browser update: kept the installed version (${err instanceof Error ? err.message : String(err)})`,
+    );
+    return "current";
+  }
 }
 
 // ============================================================================

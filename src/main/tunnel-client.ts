@@ -2922,3 +2922,8 @@ export function disconnect(): void {
 export function getStatus(): TunnelStatus {
   return status;
 }
+
+/** Whether an import's browser is running right now. */
+export function isBrowserRunning(): boolean {
+  return currentChromeSession !== null;
+}

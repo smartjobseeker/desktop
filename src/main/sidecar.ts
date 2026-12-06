@@ -7,8 +7,13 @@
  */
 
 import { loadConfig, saveConfig, type AppConfig } from "./config";
-import { APP_VERSION, connect, disconnect, getStatus } from "./tunnel-client";
-import { ensureChromeForTesting, getInstalledVersion } from "./chrome-for-testing";
+import { APP_VERSION, connect, disconnect, getStatus, isBrowserRunning } from "./tunnel-client";
+import {
+  ensureChromeForTesting,
+  getInstalledChromePath,
+  getInstalledVersion,
+  updateChromeForTesting,
+} from "./chrome-for-testing";
 import { launchChrome, type ChromeSession } from "./chrome-manager";
 import { lastProfileKey } from "./chrome-profile-dir";
 import readline from "readline";
@@ -226,8 +231,27 @@ async function handleEnsureChrome(): Promise<void> {
     });
     emit({ type: "chromeReady", path: chromePath, version: getInstalledVersion() });
     emitLog(`Chrome for Testing ready: ${chromePath}`);
+    void checkForChromeUpdate();
   } catch (err) {
     emitError(`Chrome for Testing failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/** How often a running app asks; the check itself looks for a version once a day. */
+const CHROME_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Keep the browser current. Asked when the app starts and every few hours
+ * after, since the app sits in the tray for weeks. The download happens in
+ * the background; the new version goes in only while no browser is open.
+ */
+async function checkForChromeUpdate(): Promise<void> {
+  const result = await updateChromeForTesting({
+    canReplace: () => !debugChrome && !isBrowserRunning(),
+    log: emitLog,
+  });
+  if (result === "updated") {
+    emit({ type: "chromeReady", path: getInstalledChromePath(), version: getInstalledVersion() });
   }
 }
 
@@ -243,6 +267,10 @@ async function main(): Promise<void> {
 
   // Report config state
   handleGetConfig();
+
+  // Now, and again every few hours. Does nothing while no browser is installed.
+  void checkForChromeUpdate();
+  setInterval(() => void checkForChromeUpdate(), CHROME_UPDATE_INTERVAL_MS).unref();
 
   // Auto-connect if configured
   if (config.autoConnect && config.serverUrl && config.apiToken) {
