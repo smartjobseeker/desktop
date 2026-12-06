@@ -74,6 +74,21 @@ npm run dev:sidecar
 npm run tauri:dev
 ```
 
+## Checks
+
+```bash
+./scripts/ci/check.sh          # types, lint, format, unit tests, the Rust lints
+./scripts/ci/window-smoke.sh   # the window itself, on a virtual display (Linux)
+```
+
+The smoke test builds the UI and the app, starts it under `xvfb-run` and waits
+for the UI to report that it is up. It is the only check that runs the UI: an
+empty window, or a Content Security Policy (`app.security.csp` in
+`tauri.conf.json`) that stops the UI's script or its calls to the app, fails
+there and nowhere else. `npm run tauri:dev` loads the page from the vite dev
+server, where Tauri applies no policy, so a policy change is only seen in a
+build.
+
 ## Releasing
 
 Create a new release with:

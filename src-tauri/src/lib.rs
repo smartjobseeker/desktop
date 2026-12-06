@@ -44,6 +44,15 @@ fn update_tray_state(
     has_chrome: bool,
     debug_chrome_open: bool,
 ) {
+    // The window smoke test (scripts/ci/window-smoke.sh) waits for this call:
+    // the UI makes it once it is on the page and has heard from the sidecar,
+    // so an empty window, or a policy that stops the UI's script or its
+    // calls, never gets here.
+    if std::env::var_os("SJS_WINDOW_SMOKE").is_some() {
+        println!("[smoke] the window is up (status: {status})");
+        std::process::exit(0);
+    }
+
     *state.status.lock().unwrap() = status.clone();
     *state.has_config.lock().unwrap() = has_config;
     *state.debug_chrome_open.lock().unwrap() = debug_chrome_open;

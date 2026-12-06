@@ -41,3 +41,10 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - run: ./scripts/ci/check.sh
+
+      # The window itself, on a virtual display: nothing in check.sh runs the
+      # UI. After check.sh, so the Rust dependencies are already compiled.
+      - name: Window smoke test
+        run: |
+          sudo apt-get install -y xvfb dbus-x11
+          ./scripts/ci/window-smoke.sh
