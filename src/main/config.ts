@@ -89,7 +89,13 @@ export function saveConfig(config: AppConfig): void {
 
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+    // The file holds the device keys, so only its owner may read it. The
+    // mode on the write covers a new file, the chmod one that was made
+    // world-readable by an earlier version. On Windows both do nothing; the
+    // folder there is the user's own. The keys are still plain text: any
+    // program running as this user reads them (3.11 in the pre-launch review).
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
+    fs.chmodSync(configPath, 0o600);
     console.log(`[Config] Saved to ${configPath}`);
   } catch (err) {
     console.error(`[Config] Failed to save: ${err}`);
