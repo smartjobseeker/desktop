@@ -11,6 +11,7 @@ import { spawn } from "child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { launchChrome } from "./chrome-manager";
 import { adoptSharedProfile, rememberProfileKey } from "./chrome-profile-dir";
+import { foregroundCheckPowerShell, frontAppCheckAppleScript } from "./front-app-guard";
 import { createCdpBridge } from "./cdp-bridge";
 import type { AppConfig } from "./config";
 import type { ClientMessage, ServerMessage } from "./protocol";
@@ -955,6 +956,18 @@ async function convertCssPathToOsUnits(
 }
 
 /**
+ * The process id of the import's browser, for the check that goes in front
+ * of every keystroke script on macOS and Windows (front-app-guard.ts).
+ * Throws when no browser is running, which the callers treat like any other
+ * failure of the OS-level path: they type through the browser instead.
+ */
+function browserPid(): number {
+  const pid = currentChromeSession?.process.pid;
+  if (!pid) throw new Error("no browser process to send keystrokes to");
+  return pid;
+}
+
+/**
  * Linux: type each character via xdotool with random delay between chars.
  * Produces real X11 keypress events, the same ones manual input does.
  */
@@ -988,7 +1001,9 @@ async function typeViaOsascript(text: string, charDelayMs: number): Promise<void
       lines.push(`delay ${(delay / 1000).toFixed(3)}`);
     }
   }
-  const script = `tell application "System Events"\n${lines.join("\n")}\nend tell`;
+  // The keystrokes go to the app in front, so the script first makes sure
+  // that is our browser (front-app-guard.ts).
+  const script = `tell application "System Events"\n${frontAppCheckAppleScript(browserPid())}\n${lines.join("\n")}\nend tell`;
   await runProc("osascript", ["-e", script]);
 }
 
@@ -1012,7 +1027,9 @@ async function typeViaSendKeys(text: string, charDelayMs: number): Promise<void>
       stmts.push(`Start-Sleep -Milliseconds ${Math.floor(delay)}`);
     }
   }
-  const script = `Add-Type -AssemblyName System.Windows.Forms; ${stmts.join("; ")}`;
+  // The keystrokes go to the window in front, so the script first makes
+  // sure that is our browser's (front-app-guard.ts).
+  const script = `${foregroundCheckPowerShell(browserPid())}Add-Type -AssemblyName System.Windows.Forms; ${stmts.join("; ")}`;
   await runProc("powershell", ["-NoProfile", "-Command", script]);
 }
 
@@ -1036,14 +1053,16 @@ async function handleClearInput(): Promise<void> {
     }
     if (platform === "darwin") {
       // System Events: Cmd+A select all, then key code 51 (delete/backspace)
-      const script = `tell application "System Events" to keystroke "a" using command down\ndelay 0.05\ntell application "System Events" to key code 51`;
+      // Select-all and delete in whichever app is in front would empty
+      // someone's document, so the script checks first (front-app-guard.ts).
+      const script = `tell application "System Events"\n${frontAppCheckAppleScript(browserPid())}\nkeystroke "a" using command down\ndelay 0.05\nkey code 51\nend tell`;
       await runProc("osascript", ["-e", script]);
       log("Cleared input via osascript");
       return;
     }
     if (platform === "win32") {
       // SendKeys: ^a = Ctrl+A, {BACKSPACE} = backspace
-      const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 50; [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')`;
+      const script = `${foregroundCheckPowerShell(browserPid())}Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 50; [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')`;
       await runProc("powershell", ["-NoProfile", "-Command", script]);
       log("Cleared input via SendKeys");
       return;
@@ -1081,12 +1100,15 @@ async function pressEnterOsLevel(): Promise<void> {
   if (process.platform === "linux") {
     await runProc("xdotool", ["key", "Return"]);
   } else if (process.platform === "darwin") {
-    await runProc("osascript", ["-e", `tell application "System Events" to key code 36`]);
+    await runProc("osascript", [
+      "-e",
+      `tell application "System Events"\n${frontAppCheckAppleScript(browserPid())}\nkey code 36\nend tell`,
+    ]);
   } else if (process.platform === "win32") {
     await runProc("powershell", [
       "-NoProfile",
       "-Command",
-      `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('~')`,
+      `${foregroundCheckPowerShell(browserPid())}Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('~')`,
     ]);
   } else {
     throw new Error(`Unsupported platform for OS-level Enter: ${process.platform}`);
