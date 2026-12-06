@@ -21,6 +21,7 @@ import {
 import { cgEventClickScript, sendInputClickScript } from "./os-click-scripts";
 import { createCdpBridge } from "./cdp-bridge";
 import { openDeviceRules, type DeviceRules } from "./device-rules";
+import { isPlainText, somePageHasKeyboardFocus } from "./page-focus";
 import type { AppConfig } from "./config";
 import type { ClientMessage, ServerMessage } from "./protocol";
 import { TunnelConnection } from "./tunnel-connection";
@@ -215,6 +216,16 @@ function deviceRulesHold(): boolean {
   return currentDeviceRules?.holding === true;
 }
 
+/**
+ * Whether one of the session's pages has the keyboard focus right now
+ * (page-focus.ts). When none has, typed text would go somewhere else: the
+ * address bar, for one.
+ */
+async function somePageHasKeyboard(): Promise<boolean> {
+  const port = currentChromeSession?.cdpWsUrl.match(/:(\d+)\//)?.[1];
+  return port ? somePageHasKeyboardFocus(port) : false;
+}
+
 // ============================================================================
 // Cloud log forwarding
 // ============================================================================
@@ -405,24 +416,36 @@ async function handleStartSession(config: {
       onLost: () => {
         if (currentDeviceRules !== sessionRules) return;
         // Not expected while the browser runs. The server's line to it goes
-        // too, and input stays off the system's keyboard (deviceRulesHold)
-        // until the next session starts a browser of its own.
+        // at once, input stays off the system's keyboard (deviceRulesHold),
+        // and the session ends: no browser is left running without the rules.
         if (currentCdpBridge) {
           log("Closing CDP bridge: the device's rules are no longer in the browser");
           currentCdpBridge.close();
           currentCdpBridge = null;
         }
+        enqueueLifecycle("deviceRulesLost", async () => {
+          if (currentDeviceRules !== sessionRules) return;
+          await stopSession();
+          send({ type: "sessionError", error: "The browser session ended on this device." });
+          setStatus("connected");
+        });
       },
     });
     currentDeviceRules = sessionRules;
 
     // Create CDP bridge
     log("Creating CDP bridge...");
-    currentCdpBridge = await createCdpBridge({
+    const sessionBridge = await createCdpBridge({
       cdpWsUrl: sessionCdpUrl,
       tunnelWs: conn!.rawSocket,
       onNewTarget: () => reMinimize(sessionCdpUrl),
     });
+    // The rules may have gone while the bridge was opening.
+    if (currentDeviceRules !== sessionRules || !sessionRules.holding) {
+      sessionBridge.close();
+      throw new Error("the device's rules did not stay in the browser");
+    }
+    currentCdpBridge = sessionBridge;
 
     // Tell the server Chrome is ready
     send({
@@ -607,6 +630,12 @@ async function handleReleaseCdp(): Promise<void> {
       // bridge so we don't leak a CDP connection to a dead Chrome.
       newBridge.close();
       log("releaseCdp: session torn down during reconnect — discarded fresh bridge");
+      return;
+    }
+    if (!deviceRulesHold()) {
+      // The rules went while the bridge was opening.
+      newBridge.close();
+      log("releaseCdp: the device's rules are not in the browser — discarded fresh bridge");
       return;
     }
     currentCdpBridge = newBridge;
@@ -1167,6 +1196,29 @@ async function pressEnterOsLevel(): Promise<void> {
 }
 
 /**
+ * Enter delivered to the page through the browser, for when no page has the
+ * keyboard at the moment Enter is due (page-focus.ts).
+ */
+async function pressEnterThroughBrowser(): Promise<void> {
+  await withDirectPageCdp("typeText", 10_000, async (pageWs, nextId) => {
+    pageWs.send(
+      JSON.stringify({
+        id: nextId(),
+        method: "Input.dispatchKeyEvent",
+        params: { type: "keyDown", key: "Enter", code: "Enter", text: "\r" },
+      }),
+    );
+    pageWs.send(
+      JSON.stringify({
+        id: nextId(),
+        method: "Input.dispatchKeyEvent",
+        params: { type: "keyUp", key: "Enter", code: "Enter" },
+      }),
+    );
+  });
+}
+
+/**
  * Type text locally into Chrome via OS-level keyboard injection.
  *
  * - Linux:   xdotool          (real X11 events)
@@ -1211,6 +1263,16 @@ async function handleTypeText(
     log("The device's rules are not in the browser, typing via CDP");
     osTyper = null;
   }
+  // The system gives typed text to whatever has the keyboard, and in the
+  // address bar text is an address (page-focus.ts).
+  if (osTyper && !isPlainText(text)) {
+    log("The text holds a control character, typing via CDP");
+    osTyper = null;
+  }
+  if (osTyper && !(await somePageHasKeyboard())) {
+    log("No page has the keyboard focus, typing via CDP");
+    osTyper = null;
+  }
 
   if (osTyper) {
     try {
@@ -1218,7 +1280,13 @@ async function handleTypeText(
       if (submitAfter) {
         // Brief settle so the page processes the typing event before we hit Enter.
         if (text) await new Promise((r) => setTimeout(r, 80 + Math.random() * 60));
-        await pressEnterOsLevel();
+        // Asked again: Enter is what opens an address, should the focus
+        // have left the page while the text was typed.
+        if (await somePageHasKeyboard()) await pressEnterOsLevel();
+        else {
+          log("No page has the keyboard focus, Enter via CDP");
+          await pressEnterThroughBrowser();
+        }
       }
       log(
         `Typed ${text.length} chars via ${osMethod}${submitAfter ? " + Enter" : ""} (${charDelayMs}ms/char)`,
