@@ -14,7 +14,7 @@ async function main(): Promise<void> {
   console.log(`  Smart Job Seeker — Desktop App v${APP_VERSION}`);
   console.log("===========================================\n");
 
-  const config = loadConfig();
+  const config = await loadConfig();
 
   // Check if configured
   if (!config.serverUrl || !config.apiToken) {
@@ -36,7 +36,7 @@ async function main(): Promise<void> {
 
     rl.close();
 
-    saveConfig(config);
+    await saveConfig(config);
     console.log("\nConfiguration saved.\n");
   }
 

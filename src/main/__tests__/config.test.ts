@@ -40,20 +40,23 @@ const settings: AppConfig = {
   autoReconnect: true,
 };
 
+// No key store in these cases (`null`): the keys stay in the file, and a test
+// never touches the keychain of whoever runs it. `key-storage.test.ts` has
+// the cases with a store.
 describe("the settings file", { skip: !posix }, () => {
-  it("is readable by its owner only", () => {
-    saveConfig(settings);
+  it("is readable by its owner only", async () => {
+    await saveConfig(settings, null);
 
     assert.equal(fs.statSync(settingsFile()).mode & 0o777, 0o600);
-    assert.equal(loadConfig().apiToken, "device-key");
+    assert.equal((await loadConfig(null)).apiToken, "device-key");
   });
 
-  it("is closed on the next save when an earlier version left it open", () => {
+  it("is closed on the next save when an earlier version left it open", async () => {
     fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
     fs.writeFileSync(settingsFile(), "{}", { mode: 0o644 });
     fs.chmodSync(settingsFile(), 0o644);
 
-    saveConfig(settings);
+    await saveConfig(settings, null);
 
     assert.equal(fs.statSync(settingsFile()).mode & 0o777, 0o600);
   });

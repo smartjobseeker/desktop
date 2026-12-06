@@ -58,11 +58,17 @@
       "deb": {
         "depends": [
           "xdotool"
+        ],
+        "recommends": [
+          "libsecret-tools"
         ]
       },
       "rpm": {
         "depends": [
           "xdotool"
+        ],
+        "recommends": [
+          "libsecret"
         ]
       }
     },

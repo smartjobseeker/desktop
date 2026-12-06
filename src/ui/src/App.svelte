@@ -47,6 +47,8 @@
   let logs: { time: string; message: string }[] = [];
   let intervention: string | null = null;
   let configLoaded = false;
+  /** True once the sidecar has sent the settings. `configLoaded` is also set when it fails to start. */
+  let settingsRead = false;
   let activeTab = "connection";
   let urlError = "";
   let tokenError = "";
@@ -126,6 +128,7 @@
           }
           prevServer = server;
           configLoaded = true;
+          settingsRead = true;
           if (!chromeVersion) activeTab = "chrome";
           break;
         case "configured":
@@ -300,6 +303,11 @@
 
   // Actions
   async function handleSaveConfig() {
+    // Nothing is saved before the settings have arrived: reading the device
+    // keys from the system's key store can take a moment (a keyring that
+    // asks to be unlocked takes as long as its owner does), and a save from
+    // the empty form shown meanwhile would overwrite them with nothing.
+    if (!settingsRead) return;
     // Keep apiTokens map in sync before saving
     if (server) apiTokens[server] = apiToken;
     await sendCommand({
@@ -345,6 +353,10 @@
   }
 
   async function handleConnect() {
+    if (!settingsRead) {
+      connectionError = "Still reading the settings. Try again in a moment.";
+      return;
+    }
     if (!validateForm()) return;
     userInitiatedConnect = true;
     stopped = false;

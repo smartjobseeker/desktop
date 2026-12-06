@@ -6,7 +6,7 @@
  * Each line on stdin is a JSON command from the Tauri shell.
  */
 
-import { loadConfig, saveConfig, type AppConfig } from "./config";
+import { keyStorage, loadConfig, saveConfig, type AppConfig, type KeyStorage } from "./config";
 import { APP_VERSION, connect, disconnect, getStatus, isBrowserRunning } from "./tunnel-client";
 import {
   ensureChromeForTesting,
@@ -120,11 +120,30 @@ function handleConfigure(cmd: ConfigureCommand): void {
   if (cmd.autoReconnect !== undefined) {
     config.autoReconnect = cmd.autoReconnect;
   }
-  saveConfig(config);
+  void saveConfig(config).then(reportKeyStorage);
   emitLog(
     `Configuration saved (autoConnect=${config.autoConnect}, headed=${config.headed}, autoReconnect=${config.autoReconnect}, server=${config.server}, serverUrl=${config.serverUrl ? "set" : "empty"}, apiToken=${config.apiToken ? "set" : "empty"})`,
   );
   emit({ type: "configured", config: { serverUrl: config.serverUrl, headed: config.headed } });
+}
+
+/** Say where the device keys rest when that changed, and when they cannot be read. */
+function reportKeyStorage(storage: KeyStorage): void {
+  if (storage.note) emitLog(storage.note);
+  if (storage.problem) emitError(storage.problem);
+}
+
+/**
+ * Keys in a store that could not be read when the app started (a keyring
+ * that was still locked) get one more try when someone asks to connect.
+ */
+async function retryUnreadKeys(): Promise<void> {
+  if (config.apiToken || !keyStorage().problem) return;
+  config = await loadConfig();
+  if (config.apiToken) {
+    emitLog("Device keys read after all");
+    handleGetConfig();
+  }
 }
 
 async function handleOpenChrome(): Promise<void> {
@@ -171,9 +190,10 @@ async function handleCloseChrome(): Promise<void> {
   emitLog("Debug browser closed");
 }
 
-function handleStart(): void {
+async function handleStart(): Promise<void> {
+  await retryUnreadKeys();
   if (!config.serverUrl || !config.apiToken) {
-    emitError("Server URL and API token required. Send 'configure' first.");
+    emitError(keyStorage().problem ?? "Server URL and API token required. Send 'configure' first.");
     return;
   }
 
@@ -260,10 +280,11 @@ async function checkForChromeUpdate(): Promise<void> {
 // ============================================================================
 
 async function main(): Promise<void> {
-  config = loadConfig();
+  config = await loadConfig();
 
   emitLog(`SJS Sidecar v${APP_VERSION} started`);
   emitStatus("disconnected");
+  reportKeyStorage(keyStorage());
 
   // Report config state
   handleGetConfig();
@@ -275,7 +296,7 @@ async function main(): Promise<void> {
   // Auto-connect if configured
   if (config.autoConnect && config.serverUrl && config.apiToken) {
     emitLog("Auto-connecting...");
-    handleStart();
+    await handleStart();
   }
 
   // Listen for commands on stdin
@@ -298,7 +319,7 @@ async function main(): Promise<void> {
         handleConfigure(cmd);
         break;
       case "start":
-        handleStart();
+        await handleStart();
         break;
       case "stop":
         handleStop();

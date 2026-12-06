@@ -36,6 +36,26 @@ when typing into the live browser, falling back to CDP if unavailable:
 | macOS | `osascript` | Built in; **first run** asks for Accessibility permission. If denied, falls back to CDP |
 | Windows | PowerShell `SendKeys` | Built in |
 
+### Where the device key is kept
+
+The sidecar keeps the device keys in the system's own protected storage and
+leaves the settings file (`config.json`) without them:
+
+| Platform | Store | Tool |
+| --- | --- | --- |
+| macOS | the login keychain (entry `sjs-desktop`) | `security`, built in |
+| Windows | data protection of the signed-in user (DPAPI); the protected text sits in `config.json` | PowerShell, built in |
+| Linux | the secret service (GNOME Keyring, KWallet) | `secret-tool`, from `libsecret-tools` (Debian, Ubuntu) or `libsecret` (Fedora); the `.deb` and `.rpm` recommend it |
+
+The plain copy leaves the file only after the key was stored and read back,
+the same. Where that fails (no keyring, the tool missing) the key stays in
+`config.json`, which only its owner can read, and the Activity Log says so.
+`SJS_KEYS_IN_FILE=1` keeps the keys in the file on purpose, and brings them
+back from the store on the next start.
+
+The store keeps the keys encrypted at rest. It does not hide them from other
+programs running as the same user: on each system those can ask the same tool.
+
 ### Windows
 
 - [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the "Desktop development with C++" workload
@@ -88,6 +108,11 @@ empty window, or a Content Security Policy (`app.security.csp` in
 there and nowhere else. `npm run tauri:dev` loads the page from the vite dev
 server, where Tauri applies no policy, so a policy change is only seen in a
 build.
+
+The `key-store` job in `.github/workflows/test.yml` stores and reads back a
+key in the real store on Windows, macOS and Linux. Locally:
+`SJS_TEST_REAL_KEY_STORE=1 npx tsx --test src/main/__tests__/key-store.real.test.ts`
+(it writes an entry of its own to your keychain and removes it).
 
 ## Releasing
 
