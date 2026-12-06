@@ -244,7 +244,7 @@ export async function launchChrome(options: {
 
   // Clear session restore data (tabs) but keep cookies/login state.
   // This prevents Chrome from restoring old tabs on startup while
-  // preserving authentication cookies across scraping sessions.
+  // preserving authentication cookies across import sessions.
   for (const sessionDir of ["Default/Sessions", "Default/Session Storage"]) {
     const dirPath = path.join(userDataDir, sessionDir);
     if (fs.existsSync(dirPath)) {

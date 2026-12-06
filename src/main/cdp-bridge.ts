@@ -90,7 +90,7 @@ export function createCdpBridge(options: CdpBridgeOptions): Promise<CdpBridge> {
                 onPlaywrightReconnect?.();
               }
               // Inject background/focus params into Target.createTarget to prevent
-              // Chrome from stealing focus when opening new tabs during scraping.
+              // Chrome from stealing focus when opening new tabs during an import.
               // - background: true — open tab in background (supported in stable CDP)
               // - focus: false — don't change window focus state (experimental, newer Chrome)
               // Chrome ignores unknown params, so both are safe to send.

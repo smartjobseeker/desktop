@@ -193,7 +193,7 @@ let events: TunnelClientEvents = {};
 // ============================================================================
 // The tunnel-client's `log()` writes to a local file via `events.onLog`. Each
 // call is also fire-and-forwarded over the WS as a `clientLog` message so the
-// cloud can interleave tunnel and scraper logs in the run dashboard. Filter
+// cloud can interleave tunnel and import logs in the run dashboard. Filter
 // rules (info/warn/error always; debug only when verbose) match the cloud's
 // expectation. Forwarding is fully best-effort — disconnect drops lines, no
 // queue or buffer, so the local file remains the source of truth for full
@@ -374,7 +374,7 @@ async function handleStartSession(config: {
 
     log("Session started, CDP bridge active");
 
-    // Minimize Chrome so it doesn't steal focus during scraping
+    // Minimize Chrome so it doesn't steal focus during an import
     if (sessionKeepMinimized) {
       setTimeout(async () => {
         try {
@@ -761,7 +761,7 @@ async function isChromeFocusedLinux(): Promise<boolean> {
  * to CDP would defeat the purpose: tunnel typing also relies on OS focus,
  * and a CDP click here would leave the next xdotool keystroke leaking into
  * whatever app the user has focused. Visible disruption is the trade-off
- * the user accepts when scraping with the desktop tunnel-client.
+ * the user accepts when importing with the desktop tunnel-client.
  *
  * `windowactivate --sync` blocks until the X server confirms the focus
  * change, so the caller can xdotool-click immediately after returning.
@@ -1277,7 +1277,7 @@ function captureScreenshotOnce(
  * connection, Playwright never sees the attach/detach events.
  *
  * Retries up to 3 times on transient failures (websocket blips, CDP timeouts).
- * Without the retry, a single tunnel-side hiccup made the scraper lose a
+ * Without the retry, a single tunnel-side hiccup made the importer lose a
  * frame and downstream code had to handle null data — now we give it a
  * couple of chances before giving up.
  */
@@ -1385,7 +1385,7 @@ function quadToBox(quad: number[]): { x: number; y: number; width: number; heigh
 
 /**
  * Compute a natural bezier curve path with tremor between two points.
- * Mirrors the logic in stealth-utils.ts naturalMouseMove.
+ * Mirrors the server's pointer-path logic.
  */
 function computeBezierPath(
   fromX: number,
@@ -2124,7 +2124,7 @@ async function handleClickAt(
   // app focused: respect `sessionKeepMinimized` — that flag is the user's
   // explicit "keep Chrome out of my way" preference, so we don't yank it
   // to the foreground. Without that flag, we force-focus on the
-  // assumption the user wants the scrape visible.
+  // assumption the user wants the import visible.
   log(
     `clickAt request: page=(${Math.round(pageX)}, ${Math.round(pageY)}) ` +
       `timeout=${timeout}ms button=${button}` +
@@ -2770,7 +2770,7 @@ function handleMessage(msg: ServerMessage): void {
       break;
 
     case "logConfig":
-      // Server is opening a scrape — switch on debug forwarding if it asked
+      // Server is opening an import run — switch on debug forwarding if it asked
       // for verbose logs; otherwise we still forward info+ levels by default.
       logForwardingVerbose = !!msg.verbose;
       log(
