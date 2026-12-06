@@ -20,6 +20,7 @@ import {
 } from "./front-app-guard";
 import { cgEventClickScript, sendInputClickScript } from "./os-click-scripts";
 import { createCdpBridge } from "./cdp-bridge";
+import { openDeviceRules, type DeviceRules } from "./device-rules";
 import type { AppConfig } from "./config";
 import type { ClientMessage, ServerMessage } from "./protocol";
 import { TunnelConnection } from "./tunnel-connection";
@@ -195,7 +196,24 @@ let conn: TunnelConnection | null = null;
 let status: TunnelStatus = "disconnected";
 let currentChromeSession: Awaited<ReturnType<typeof launchChrome>> | null = null;
 let currentCdpBridge: { close: () => void } | null = null;
+/**
+ * The device's own rules in the session's browser (device-rules.ts): no file
+ * dialog for a page, no downloads. They go in before the server gets its line
+ * to the browser and stay until the browser is closed, through every bridge
+ * in between.
+ */
+let currentDeviceRules: DeviceRules | null = null;
 let events: TunnelClientEvents = {};
+
+/**
+ * Whether the rules are in the browser right now. Without them nothing is
+ * typed or clicked through the system for the server: a click could open the
+ * system's file dialog and typed text would land in it. Input then goes
+ * through the browser, which reaches pages only.
+ */
+function deviceRulesHold(): boolean {
+  return currentDeviceRules?.holding === true;
+}
 
 // ============================================================================
 // Cloud log forwarding
@@ -379,9 +397,27 @@ async function handleStartSession(config: {
     });
     resetChromeWindowIdCache();
 
+    // The device's rules first: the server gets no line to a browser that
+    // has not taken them.
+    const sessionCdpUrl = currentChromeSession.cdpWsUrl;
+    const sessionRules = await openDeviceRules(sessionCdpUrl, {
+      log,
+      onLost: () => {
+        if (currentDeviceRules !== sessionRules) return;
+        // Not expected while the browser runs. The server's line to it goes
+        // too, and input stays off the system's keyboard (deviceRulesHold)
+        // until the next session starts a browser of its own.
+        if (currentCdpBridge) {
+          log("Closing CDP bridge: the device's rules are no longer in the browser");
+          currentCdpBridge.close();
+          currentCdpBridge = null;
+        }
+      },
+    });
+    currentDeviceRules = sessionRules;
+
     // Create CDP bridge
     log("Creating CDP bridge...");
-    const sessionCdpUrl = currentChromeSession.cdpWsUrl;
     currentCdpBridge = await createCdpBridge({
       cdpWsUrl: sessionCdpUrl,
       tunnelWs: conn!.rawSocket,
@@ -413,6 +449,8 @@ async function handleStartSession(config: {
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     log(`ERROR: Failed to start session: ${error}`);
+    // No browser is left running without the device's rules in it.
+    if (currentChromeSession && !deviceRulesHold()) await stopSession();
     send({ type: "sessionError", error });
     setStatus("connected");
   }
@@ -536,7 +574,13 @@ async function handleReleaseCdp(): Promise<void> {
 
   // Immediately reopen with a fresh CDP session — clears all Playwright
   // state (auto-attach, page sessions, domain enablements) so Chrome
-  // behaves like a normal browser during manual intervention.
+  // behaves like a normal browser during manual intervention. The device's
+  // own rules are not the server's state and stay: file dialogs and
+  // downloads remain off in this browser while the session lasts.
+  if (!deviceRulesHold()) {
+    log("releaseCdp: the device's rules are not in the browser — no new bridge");
+    return;
+  }
   try {
     const cdpUrl = session.cdpWsUrl;
     const newBridge = await createCdpBridge({
@@ -1163,6 +1207,10 @@ async function handleTypeText(
     log("Chrome not focused, typing via CDP to avoid input leakage");
     osTyper = null;
   }
+  if (osTyper && !deviceRulesHold()) {
+    log("The device's rules are not in the browser, typing via CDP");
+    osTyper = null;
+  }
 
   if (osTyper) {
     try {
@@ -1710,6 +1758,9 @@ function clickViaSendInput(
 /**
  * Why an OS-level click is not to be tried on this system, or null when it is.
  *
+ * Any system: the device's own rules are not in the browser (device-rules.ts),
+ * so a click on an upload field would open the system's file dialog.
+ *
  * Windows: the click script never ran there before 2026-12 (it was not valid
  * PowerShell, see `sendInputClickScript`), so every click at coordinates
  * failed. The script is repaired but has not clicked anything on a Windows
@@ -1718,6 +1769,7 @@ function clickViaSendInput(
  * `SJS_WINDOWS_OS_CLICK=1` turns it on for that test.
  */
 function osClickUnavailable(): string | null {
+  if (!deviceRulesHold()) return "the device's rules are not in the browser";
   if (process.platform === "win32" && process.env.SJS_WINDOWS_OS_CLICK !== "1") {
     return "OS-level click not verified on Windows yet (SJS_WINDOWS_OS_CLICK=1 turns it on)";
   }
@@ -2123,7 +2175,10 @@ async function handleClickAt(
 
   let useOsLevel = false;
   let decisionReason = "";
-  if (process.platform === "linux") {
+  const osClickOff = osClickUnavailable();
+  if (osClickOff) {
+    decisionReason = `${process.platform}: ${osClickOff} → CDP`;
+  } else if (process.platform === "linux") {
     if (await isChromeFocusedLinux()) {
       useOsLevel = true;
       decisionReason = "Chrome already X-focused";
@@ -2139,11 +2194,8 @@ async function handleClickAt(
     // macOS / Windows: the click script checks, right before its first event,
     // that the browser is the app in front; when it is not, the click goes
     // through CDP below. Nothing brings the browser to the front here.
-    const osClickOff = osClickUnavailable();
-    useOsLevel = osClickOff === null;
-    decisionReason = osClickOff
-      ? `${process.platform}: ${osClickOff} → CDP`
-      : `${process.platform}: OS-level if the browser is in front`;
+    useOsLevel = true;
+    decisionReason = `${process.platform}: OS-level if the browser is in front`;
   }
   log(`clickAt decision: useOsLevel=${useOsLevel} (${decisionReason})`);
 
@@ -2645,6 +2697,10 @@ async function stopSession(): Promise<void> {
     log("Closing CDP bridge...");
     currentCdpBridge.close();
     currentCdpBridge = null;
+  }
+  if (currentDeviceRules) {
+    currentDeviceRules.close();
+    currentDeviceRules = null;
   }
   if (currentChromeSession) {
     log("Killing Chrome...");
