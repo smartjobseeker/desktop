@@ -12,6 +12,7 @@ import os from "os";
 import fs from "fs";
 import { getInstalledChromePath } from "./chrome-for-testing";
 import { profileDirFor } from "./chrome-profile-dir";
+import { pickDebugPort } from "./debug-port";
 
 export interface ChromeSession {
   /** Chrome's CDP WebSocket URL */
@@ -73,20 +74,6 @@ function findChromePath(): string | null {
   }
 
   return null;
-}
-
-/**
- * Get a free port from the OS.
- */
-function getFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = require("net").createServer();
-    server.listen(0, () => {
-      const port = server.address().port;
-      server.close(() => resolve(port));
-    });
-    server.on("error", reject);
-  });
 }
 
 /**
@@ -185,7 +172,9 @@ export async function launchChrome(options: {
     throw new Error("Chrome not found. Install Google Chrome or set the Chrome path in settings.");
   }
 
-  const port = await getFreePort();
+  // Not any free port: one the browser refuses to load pages from, so no page
+  // can reach the debugging server (debug-port.ts has the why).
+  const port = await pickDebugPort();
   // Use a persistent user data dir so Chrome retains cookies, history, and
   // local storage across sessions, as any browser does. Losing the platform
   // session cookie would force a re-login (and a "new device" email) on
