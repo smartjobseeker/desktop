@@ -3,6 +3,7 @@
  */
 import { foregroundCheckPowerShell, frontAppCheckAppleScript } from "../front-app-guard";
 import { isPlainText } from "../page-focus";
+import { sendKeysStatements } from "../send-keys-script";
 import { runProc } from "./run-process";
 import { browserPid, withDirectPageCdp } from "./chrome-window";
 import { isChromeFocusedLinux } from "./linux-window";
@@ -51,27 +52,12 @@ async function typeViaOsascript(text: string, charDelayMs: number): Promise<void
 
 /**
  * Windows: build a single PowerShell that calls SendKeys + Start-Sleep per
- * char. SendKeys synthesizes real Win32 keyboard events.
+ * char (send-keys-script.ts). SendKeys synthesizes real Win32 keyboard events.
  */
 async function typeViaSendKeys(text: string, charDelayMs: number): Promise<void> {
-  // SendKeys reserves these chars; wrap them in {} to type literally.
-  const sendKeysSpecial = /[+^~%(){}[\]]/;
-  const stmts: string[] = [];
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    const wrapped = sendKeysSpecial.test(ch) ? `{${ch}}` : ch;
-    // Single-quote escaping for PowerShell string literal
-    const lit = wrapped.replace(/'/g, "''");
-    stmts.push(`[System.Windows.Forms.SendKeys]::SendWait('${lit}')`);
-    if (i < text.length - 1 && charDelayMs > 0) {
-      const variance = charDelayMs * 0.4;
-      const delay = Math.max(8, charDelayMs + (Math.random() * 2 - 1) * variance);
-      stmts.push(`Start-Sleep -Milliseconds ${Math.floor(delay)}`);
-    }
-  }
   // The keystrokes go to the window in front, so the script first makes
   // sure that is our browser's (front-app-guard.ts).
-  const script = `${foregroundCheckPowerShell(browserPid())}Add-Type -AssemblyName System.Windows.Forms; ${stmts.join("; ")}`;
+  const script = `${foregroundCheckPowerShell(browserPid())}Add-Type -AssemblyName System.Windows.Forms; ${sendKeysStatements(text, charDelayMs)}`;
   await runProc("powershell", ["-NoProfile", "-Command", script]);
 }
 
