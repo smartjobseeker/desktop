@@ -4,6 +4,7 @@
 import { foregroundCheckPowerShell, frontAppCheckAppleScript } from "../front-app-guard";
 import { isPlainText } from "../page-focus";
 import { sendKeysStatements } from "../send-keys-script";
+import { systemCanType } from "../typeable-text";
 import { runProc } from "./run-process";
 import { browserPid, withDirectPageCdp } from "./chrome-window";
 import { isChromeFocusedLinux } from "./linux-window";
@@ -215,6 +216,10 @@ export async function handleTypeText(
   // address bar text is an address (page-focus.ts).
   if (osTyper && !isPlainText(text)) {
     log("The text holds a control character, typing via CDP");
+    osTyper = null;
+  }
+  if (osTyper && !systemCanType(text, platform)) {
+    log("The text holds an emoji, typing via CDP");
     osTyper = null;
   }
   if (osTyper && !(await somePageHasKeyboard())) {
