@@ -14,7 +14,8 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import https from "https";
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
+import { unzipCommand } from "./unzip-command";
 
 const VERSION_API =
   "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json";
@@ -444,20 +445,8 @@ function downloadFile(
 function extractZip(zipPath: string, destDir: string): Promise<void> {
   return new Promise((resolve, reject) => {
     try {
-      const platform = os.platform();
-
-      if (platform === "win32") {
-        // Use PowerShell on Windows
-        execSync(`powershell -command "Expand-Archive -Force '${zipPath}' '${destDir}'"`, {
-          stdio: "pipe",
-        });
-      } else {
-        // Use unzip on Linux/macOS
-        execSync(`unzip -o -q "${zipPath}" -d "${destDir}"`, {
-          stdio: "pipe",
-        });
-      }
-
+      const { command, args } = unzipCommand(zipPath, destDir, os.platform());
+      execFileSync(command, args, { stdio: "pipe" });
       resolve();
     } catch (err) {
       reject(new Error(`Failed to extract ZIP: ${err}`));
