@@ -219,7 +219,7 @@ export async function handleTypeText(
     osTyper = null;
   }
   if (osTyper && !systemCanType(text, platform)) {
-    log("The text holds an emoji, typing via CDP");
+    log("The text holds a character the system cannot type, typing via CDP");
     osTyper = null;
   }
   if (osTyper && !(await somePageHasKeyboard())) {

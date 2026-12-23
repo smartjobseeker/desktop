@@ -13,10 +13,19 @@ describe("what the system can type", () => {
     }
   });
 
-  it("keeps ordinary text on the system's keyboard", () => {
-    for (const text of ["", "react developer", "I\u2019m Zo\u00EB", "\u20AC 80"]) {
-      assert.equal(systemCanType(text, "darwin"), true);
+  it("leaves accents, curly quotes and symbols to the browser on macOS only", () => {
+    for (const text of ["Jos\u00E9", "I\u2019m", "\u20AC 80", "a\u00A0b"]) {
+      assert.equal(systemCanType(text, "darwin"), false, JSON.stringify(text));
       assert.equal(systemCanType(text, "win32"), true);
+      assert.equal(systemCanType(text, "linux"), true);
+    }
+  });
+
+  it("keeps plain text on the system's keyboard", () => {
+    for (const text of ["", "react developer", 'I\'m at a+b@example.com, $80/h ~ "ok" {1}']) {
+      for (const platform of ["darwin", "win32", "linux"] as const) {
+        assert.equal(systemCanType(text, platform), true);
+      }
     }
   });
 });
