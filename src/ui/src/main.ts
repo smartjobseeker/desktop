@@ -1,5 +1,6 @@
 import { mount } from "svelte";
 import App from "./App.svelte";
+import "./app.css";
 
 // Svelte 5 components are functions: `new App(...)`, the Svelte 4 way, throws
 // at start and leaves the window empty. It type-checks all the same, because
