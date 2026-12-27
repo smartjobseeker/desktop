@@ -173,15 +173,18 @@ export async function signIn(options: SignInOptions): Promise<SignedIn> {
             res.end(page(title, text));
           });
 
-        const url = new URL(req.url ?? "/", "http://127.0.0.1");
-        const code = url.searchParams.get("code");
-        const refused = url.searchParams.get("error") !== null;
+        // Split by hand: `new URL` throws on a path like `//`, and an error in
+        // here would take the whole sidecar down.
+        const [path, query] = (req.url ?? "").split("?", 2);
+        const params = new URLSearchParams(query);
+        const code = params.get("code");
+        const refused = params.get("error") !== null;
         // Any page or program can reach this port. Only the answer to the
         // question asked here carries the state, and only the first one counts.
         if (
           req.method !== "GET" ||
-          url.pathname !== "/" ||
-          url.searchParams.get("state") !== state ||
+          path !== "/" ||
+          params.get("state") !== state ||
           (!code && !refused) ||
           answered
         ) {

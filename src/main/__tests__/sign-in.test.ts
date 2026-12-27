@@ -115,6 +115,27 @@ describe("signIn", () => {
     assert.equal((await result).deviceKey, "sjs_abc");
   });
 
+  it("survives a request that is not a web address, and keeps waiting", async () => {
+    const { page, result } = start();
+    const url = await page;
+    for (const path of ["//", "//:bad", "http://", "*"]) {
+      // fetch would tidy the path up first.
+      const status = await new Promise((resolve, reject) => {
+        const port = url.searchParams.get("port");
+        http
+          .get({ host: "127.0.0.1", port, path, agent: false }, (res) => {
+            res.resume();
+            resolve(res.statusCode);
+          })
+          .on("error", reject);
+      });
+      assert.equal(status, 404, path);
+    }
+
+    await comeBack(url, { code: "the.code" });
+    assert.equal((await result).deviceKey, "sjs_abc");
+  });
+
   it("takes no for an answer", async () => {
     const { page, result } = start();
     await comeBack(await page, { error: "access_denied" });
