@@ -16,6 +16,8 @@ import {
 } from "./chrome-for-testing";
 import { launchChrome, type ChromeSession } from "./chrome-manager";
 import { lastProfileKey } from "./chrome-profile-dir";
+import { signIn, SignInCancelled } from "./sign-in";
+import os from "os";
 import readline from "readline";
 
 // ============================================================================
@@ -81,6 +83,17 @@ interface CloseChromeCommand {
   type: "closeChrome";
 }
 
+interface SignInCommand {
+  type: "signIn";
+  /** The server's id in the picker, handed back with the key. */
+  server: string;
+  serverUrl: string;
+}
+
+interface CancelSignInCommand {
+  type: "cancelSignIn";
+}
+
 type SidecarCommand =
   | ConfigureCommand
   | StartCommand
@@ -89,7 +102,9 @@ type SidecarCommand =
   | GetConfigCommand
   | EnsureChromeCommand
   | OpenChromeCommand
-  | CloseChromeCommand;
+  | CloseChromeCommand
+  | SignInCommand
+  | CancelSignInCommand;
 
 // ============================================================================
 // Command handlers
@@ -275,6 +290,42 @@ async function checkForChromeUpdate(): Promise<void> {
   }
 }
 
+/** The sign-in being waited for. A new one replaces it. */
+let signingIn: AbortController | null = null;
+
+/**
+ * Get a device key by asking the person in their own browser (sign-in.ts).
+ * The window opens the page and saves the key: it owns the settings.
+ */
+async function handleSignIn(cmd: SignInCommand): Promise<void> {
+  signingIn?.abort();
+  const current = new AbortController();
+  signingIn = current;
+  const report = (msg: Record<string, unknown>) => {
+    // One that was replaced has nothing more to say.
+    if (signingIn === current) emit({ type: "signIn", ...msg });
+  };
+
+  try {
+    const { deviceKey, name } = await signIn({
+      serverUrl: cmd.serverUrl,
+      deviceName: os.hostname().replace(/\.(local|lan|home)$/i, ""),
+      signal: current.signal,
+      onOpen: (url) => report({ state: "waiting", url }),
+    });
+    report({ state: "done", server: cmd.server, deviceKey });
+    emitLog(`Signed in${name ? ` as "${name}"` : ""}`);
+  } catch (err) {
+    if (err instanceof SignInCancelled) {
+      report({ state: "cancelled" });
+    } else {
+      report({ state: "failed", message: err instanceof Error ? err.message : String(err) });
+    }
+  } finally {
+    if (signingIn === current) signingIn = null;
+  }
+}
+
 // ============================================================================
 // Main
 // ============================================================================
@@ -338,6 +389,12 @@ async function main(): Promise<void> {
         break;
       case "closeChrome":
         await handleCloseChrome();
+        break;
+      case "signIn":
+        await handleSignIn(cmd);
+        break;
+      case "cancelSignIn":
+        signingIn?.abort();
         break;
       default:
         emitError(`Unknown command type: ${(cmd as { type: string }).type}`);

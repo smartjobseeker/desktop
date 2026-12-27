@@ -96,8 +96,9 @@ jobs:
 
         The app downloads Chrome for Testing (~175MB) on first launch. This is a one-time download.
 
-        Then make a device key in Smart Job Seeker under **Job Import > My Devices > New Key**,
-        paste it into the app and click **Connect**.
+        Then click **Sign in**. Your browser opens Smart Job Seeker, and once you click **Allow**
+        there the app connects. You can also paste a device key, from
+        **Job Import > My Devices > New Key**.
 
         ## Platform notes
 

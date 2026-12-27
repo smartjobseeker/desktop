@@ -54,6 +54,11 @@
   let tokenError = "";
   let connectionError = "";
   let userInitiatedConnect = false;
+  /** Signing in: asked for, or the page is open and the app waits for its answer. */
+  let signIn: "off" | "opening" | "waiting" = "off";
+  let signInUrl = "";
+  /** The device key field, for whoever would rather paste one. */
+  let pasteKey = false;
   let stopped = false;
   let debugChromeOpen = false;
   let updateAvailable: string | null = null;
@@ -151,6 +156,9 @@
         case "chromeDebug":
           debugChromeOpen = msg.open;
           break;
+        case "signIn":
+          handleSignInMessage(msg);
+          break;
       }
     } catch {
       // Not JSON, ignore
@@ -181,6 +189,7 @@
         status = "disconnected";
         addLog("Sidecar process exited");
         sidecarProcess = null;
+        signIn = "off";
       });
 
       sidecarProcess = await command.spawn();
@@ -322,10 +331,47 @@
     });
   }
 
-  function validateForm(): boolean {
-    urlError = "";
-    tokenError = "";
+  /** Get a device key by allowing this computer on the site, then connect with it. */
+  async function handleSignIn() {
+    if (!settingsRead) {
+      connectionError = "Still reading the settings. Try again in a moment.";
+      return;
+    }
     connectionError = "";
+    tokenError = "";
+    if (!validateServerUrl()) return;
+    signIn = "opening";
+    await sendCommand({ type: "signIn", server, serverUrl });
+  }
+
+  function handleSignInMessage(msg: any) {
+    switch (msg.state) {
+      case "waiting":
+        signIn = "waiting";
+        signInUrl = msg.url;
+        openExternal(signInUrl);
+        break;
+      case "done":
+        signIn = "off";
+        pasteKey = false;
+        // The picker is locked meanwhile, so this is the server on screen.
+        apiTokens[msg.server] = msg.deviceKey;
+        apiToken = msg.deviceKey;
+        handleConnect();
+        break;
+      case "failed":
+        signIn = "off";
+        connectionError = msg.message;
+        addLog(`Sign-in failed: ${msg.message}`);
+        break;
+      case "cancelled":
+        signIn = "off";
+        break;
+    }
+  }
+
+  function validateServerUrl(): boolean {
+    urlError = "";
     if (server === "custom") {
       if (!serverUrl.trim()) {
         urlError = "Server URL is required";
@@ -340,6 +386,13 @@
         }
       }
     }
+    return !urlError;
+  }
+
+  function validateForm(): boolean {
+    tokenError = "";
+    connectionError = "";
+    const serverOk = validateServerUrl();
     const key = apiToken.trim();
     if (!key) {
       tokenError = "Paste the device key from Smart Job Seeker";
@@ -349,7 +402,13 @@
     } else if (!key.startsWith("sjs_")) {
       tokenError = "A device key starts with sjs_";
     }
-    return !urlError && !tokenError;
+    return serverOk && !tokenError;
+  }
+
+  function handleKeyInput() {
+    tokenError = "";
+    // Emptying the field to paste another key must not take the field away.
+    pasteKey = true;
   }
 
   async function handleConnect() {
@@ -402,6 +461,9 @@
   $: isConnected = status === "connected" || status === "scraping";
   $: isConnecting = status === "connecting" || status === "authenticating";
   $: isReconnecting = status === "reconnecting";
+  $: isBusy = isConnected || isConnecting || isReconnecting || signIn !== "off";
+  // With no key, signing in is what the window offers; the field is a click away.
+  $: showKeyField = pasteKey || !!apiToken || !!tokenError;
 
   // Keep tray menu in sync with connection state
   $: hasConfig = !!(serverUrl.trim() && apiToken.trim());
@@ -495,7 +557,7 @@
             <button
               class="server-option"
               class:active={server === s.id}
-              disabled={isConnected || isConnecting || isReconnecting}
+              disabled={isBusy}
               on:click={() => {
                 server = s.id;
                 urlError = "";
@@ -514,7 +576,7 @@
             type="text"
             bind:value={serverUrl}
             placeholder="wss://example.com/tunnel"
-            disabled={isConnected || isConnecting || isReconnecting}
+            disabled={isBusy}
             class:input-error={urlError}
             on:input={() => (urlError = "")}
           />
@@ -522,45 +584,80 @@
         </label>
       {/if}
 
-      <label>
-        Device key
-        <div class="token-input-wrap">
-          {#if showToken}
-            <input
-              type="text"
-              bind:value={apiToken}
-              placeholder="sjs_..."
-              disabled={isConnected || isConnecting || isReconnecting}
-              class:input-error={tokenError}
-              on:input={() => (tokenError = "")}
-            />
-          {:else}
-            <input
-              type="password"
-              bind:value={apiToken}
-              placeholder="sjs_..."
-              disabled={isConnected || isConnecting || isReconnecting}
-              class:input-error={tokenError}
-              on:input={() => (tokenError = "")}
-            />
+      {#if signIn !== "off"}
+        <div class="sign-in">
+          <p>
+            {signIn === "waiting"
+              ? "Click Allow on the page that opened in your browser."
+              : "Opening your browser..."}
+          </p>
+          {#if signIn === "waiting"}
+            <p class="field-hint">
+              No page?
+              <button type="button" class="btn-link" on:click={() => openExternal(signInUrl)}>
+                Open it again
+              </button>
+            </p>
           {/if}
-          <button
-            type="button"
-            class="token-toggle"
-            on:click={() => (showToken = !showToken)}
-            tabindex="-1"
-          >
-            {showToken ? "Hide" : "Show"}
-          </button>
         </div>
-        {#if tokenError}<span class="field-error">{tokenError}</span>{/if}
-        <span class="field-hint">
-          Make one in Smart Job Seeker under
-          <button type="button" class="btn-link" on:click={() => openExternal(devicesPageUrl)}>
-            Job Import → My Devices
-          </button>, with <strong>New Key</strong>.
-        </span>
-      </label>
+      {:else if showKeyField}
+        <label>
+          Device key
+          <div class="token-input-wrap">
+            {#if showToken}
+              <input
+                type="text"
+                bind:value={apiToken}
+                placeholder="sjs_..."
+                disabled={isBusy}
+                class:input-error={tokenError}
+                on:input={handleKeyInput}
+              />
+            {:else}
+              <input
+                type="password"
+                bind:value={apiToken}
+                placeholder="sjs_..."
+                disabled={isBusy}
+                class:input-error={tokenError}
+                on:input={handleKeyInput}
+              />
+            {/if}
+            <button
+              type="button"
+              class="token-toggle"
+              on:click={() => (showToken = !showToken)}
+              tabindex="-1"
+            >
+              {showToken ? "Hide" : "Show"}
+            </button>
+          </div>
+          {#if tokenError}<span class="field-error">{tokenError}</span>{/if}
+          <span class="field-hint">
+            {#if isBusy}
+              This computer shows under My Devices in Smart Job Seeker.
+            {:else if apiToken}
+              Not working any more?
+              <button type="button" class="btn-link" on:click={handleSignIn}>Sign in again</button>
+            {:else}
+              Make one in Smart Job Seeker under
+              <button type="button" class="btn-link" on:click={() => openExternal(devicesPageUrl)}>
+                Job Import → My Devices
+              </button>, with <strong>New Key</strong>. Or
+              <button type="button" class="btn-link" on:click={() => (pasteKey = false)}>
+                sign in instead
+              </button>.
+            {/if}
+          </span>
+        </label>
+      {:else}
+        <p class="sign-in field-hint">
+          Signing in opens Smart Job Seeker in your browser, where you allow this computer. Or
+          <button type="button" class="btn-link" on:click={() => (pasteKey = true)}>
+            paste a device key
+          </button>.
+        </p>
+      {/if}
 
       <label class="checkbox">
         <input
@@ -579,7 +676,7 @@
         <input
           type="checkbox"
           bind:checked={headed}
-          disabled={isConnected || isConnecting || isReconnecting}
+          disabled={isBusy}
           on:change={async () => {
             await tick();
             handleSaveConfig();
@@ -601,14 +698,26 @@
       </label>
 
       <div class="actions">
-        {#if isConnected}
+        {#if signIn !== "off"}
+          <button
+            class="btn-secondary"
+            on:click={() => {
+              signIn = "off";
+              sendCommand({ type: "cancelSignIn" });
+            }}
+          >
+            Cancel
+          </button>
+        {:else if isConnected}
           <button class="btn-danger" on:click={handleDisconnect}>Disconnect</button>
         {:else if isConnecting}
           <button class="btn-danger" on:click={handleDisconnect}>Cancel</button>
         {:else if isReconnecting}
           <button class="btn-danger" on:click={handleDisconnect}>Cancel</button>
-        {:else}
+        {:else if showKeyField}
           <button class="btn-primary" on:click={handleConnect}>Connect</button>
+        {:else}
+          <button class="btn-primary" on:click={handleSignIn}>Sign in</button>
         {/if}
       </div>
     </section>

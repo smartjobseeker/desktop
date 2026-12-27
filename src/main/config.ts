@@ -177,7 +177,7 @@ function storageOf(state: KeyState, store: KeyStore | null, note?: string): KeyS
     const label = store && store.name === state.unread.store ? store.label : state.unread.store;
     storage.problem =
       `The device keys could not be read from ${label} (${state.unread.reason}). ` +
-      "Paste your device key again, or make a new one under Job Import > My Devices.";
+      "Sign in again, or paste a device key from Job Import > My Devices.";
   }
   return storage;
 }

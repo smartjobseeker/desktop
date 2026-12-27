@@ -219,6 +219,14 @@ input:disabled {
   padding: 0;
 }
 
+.sign-in {
+  margin: 12px 0;
+}
+
+.sign-in p {
+  margin: 0;
+}
+
 .form-error-banner {
   background: var(--error-bg);
   border: 1px solid var(--error-border);

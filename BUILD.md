@@ -36,6 +36,15 @@ when typing into the live browser, falling back to CDP if unavailable:
 | macOS | `osascript` | Built in; **first run** asks for Accessibility permission. If denied, falls back to CDP |
 | Windows | PowerShell `SendKeys` | Built in |
 
+### Signing in
+
+**Sign in** gets a device key without pasting one (`src/main/sign-in.ts`). The
+app opens `/connect-device` on the chosen server in the system's browser and
+listens on a free port of 127.0.0.1. After **Allow**, the browser brings a
+one-time code to that port, and the app trades it at `/api/device-sign-in` for
+a device key. A server from before this existed is recognized, and the app then
+asks for a pasted key.
+
 ### Where the device key is kept
 
 The sidecar keeps the device keys in the system's own protected storage and
