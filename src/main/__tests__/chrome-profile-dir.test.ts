@@ -188,6 +188,13 @@ describe("an import of somebody the device is shared with", () => {
     assert.equal(openBrowser(), profileDirFor("profile-42", home));
   });
 
+  it("is no longer what Open Browser opens when an older app remembered it", () => {
+    importRuns("profile-7");
+    assert.equal(openBrowser(), profileDirFor("profile-7", home));
+    importRuns("profile-7", false);
+    assert.equal(openBrowser(), profileDirFor(undefined, home));
+  });
+
   it("counts as the owner's when an older server does not say whose it is", () => {
     signedIn(openBrowser(), "signed in by hand");
     importRuns("profile-42");

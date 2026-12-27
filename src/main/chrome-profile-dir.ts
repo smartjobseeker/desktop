@@ -59,7 +59,10 @@ export function followImport(
   profileKey: string | undefined,
   options: { ownersImport?: boolean; home?: string; log?: (message: string) => void } = {},
 ): void {
-  if (options.ownersImport === false) return;
+  if (options.ownersImport === false) {
+    forgetProfileKey(profileKey, options.home);
+    return;
+  }
   adoptSharedProfile(profileKey, options);
   rememberProfileKey(profileKey, options.home);
 }
@@ -125,6 +128,21 @@ export function rememberProfileKey(
     fs.writeFileSync(lastProfileFile(home), key);
   } catch {
     // Only a convenience: without it "Open Browser" opens the shared directory.
+  }
+}
+
+/**
+ * Stop "Open Browser" from opening this profile, which turns out to be somebody
+ * else's: an app from before `ownersImport` remembered theirs like any other.
+ */
+function forgetProfileKey(profileKey: string | undefined, home: string = os.homedir()): void {
+  const key = safeKey(profileKey);
+  try {
+    if (key && fs.readFileSync(lastProfileFile(home), "utf-8").trim() === key) {
+      fs.rmSync(lastProfileFile(home));
+    }
+  } catch {
+    // Nothing was remembered.
   }
 }
 
