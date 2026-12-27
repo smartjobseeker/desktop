@@ -16,6 +16,10 @@
  * - The profile an import last ran in is remembered, and "Open Browser" opens
  *   that one (`lastProfileKey`). Until an import has run it opens the shared
  *   directory, which the first import then takes over.
+ *
+ * Both go for the device owner's own imports. Somebody the device is shared
+ * with runs imports here too, in a profile of theirs, and the owner's sign-ins
+ * must not end up in that one (`followImport`).
  */
 
 import fs from "fs";
@@ -47,6 +51,20 @@ export function profileDirFor(profileKey: string | undefined, home: string = os.
 }
 
 /**
+ * An import starts in this profile: from now on it is the one "Open Browser"
+ * opens. Not when the server says that the import is somebody else's. An older
+ * server does not say whose it is, and then every import counts, as before.
+ */
+export function followImport(
+  profileKey: string | undefined,
+  options: { ownersImport?: boolean; home?: string; log?: (message: string) => void } = {},
+): void {
+  if (options.ownersImport === false) return;
+  adoptSharedProfile(profileKey, options);
+  rememberProfileKey(profileKey, options.home);
+}
+
+/**
  * Give the shared directory to `profileKey` when it is the first profile to
  * run on this device. Returns whether the directory was taken over.
  *
@@ -58,7 +76,7 @@ export function profileDirFor(profileKey: string | undefined, home: string = os.
  */
 export function adoptSharedProfile(
   profileKey: string | undefined,
-  options: { home?: string; log?: (message: string) => void } = {},
+  options: { ownersImport?: boolean; home?: string; log?: (message: string) => void } = {},
 ): boolean {
   const home = options.home ?? os.homedir();
   const key = safeKey(profileKey);
@@ -71,10 +89,13 @@ export function adoptSharedProfile(
   try {
     if (!fs.existsSync(shared)) return false;
     // Another profile has run here already: the shared sign-ins are not this one's to take.
+    // Unless those were all of other people, whose imports leave no last profile.
     const others = fs.existsSync(root)
       ? fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory())
       : [];
-    if (others.length > 0) return false;
+    const onlyOtherPeoples = options.ownersImport === true && !fs.existsSync(lastProfileFile(home));
+    if (others.length > 0 && !onlyOtherPeoples) return false;
+    if (fs.existsSync(path.join(root, key))) return false;
 
     fs.mkdirSync(root, { recursive: true });
     fs.renameSync(shared, path.join(root, key));

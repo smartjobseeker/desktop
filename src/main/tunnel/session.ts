@@ -4,7 +4,7 @@
 import WebSocket from "ws";
 import http from "http";
 import { launchChrome } from "../chrome-manager";
-import { adoptSharedProfile, rememberProfileKey } from "../chrome-profile-dir";
+import { followImport } from "../chrome-profile-dir";
 import { createCdpBridge } from "../cdp-bridge";
 import { openDeviceRules } from "../device-rules";
 import { state, type TunnelStatus } from "./state";
@@ -46,6 +46,7 @@ export async function handleStartSession(config: {
   headed?: boolean;
   keepMinimized?: boolean;
   profileId?: number;
+  ownersImport?: boolean;
 }): Promise<void> {
   try {
     setStatus("scraping");
@@ -64,9 +65,9 @@ export async function handleStartSession(config: {
       typeof config.profileId === "number" ? `profile-${config.profileId}` : undefined;
     // Sign-ins made through "Open Browser" before the first import go with
     // the first profile that runs here, and "Open Browser" opens this
-    // profile from now on (chrome-profile-dir.ts).
-    adoptSharedProfile(profileKey, { log });
-    rememberProfileKey(profileKey);
+    // profile from now on, unless the import is somebody else's
+    // (chrome-profile-dir.ts).
+    followImport(profileKey, { ownersImport: config.ownersImport, log });
     state.currentChromeSession = await launchChrome({
       headed: state.showBrowserWindow && (config.headed ?? true),
       // Per-credential profile dir so each platform account keeps its own

@@ -14,6 +14,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
   adoptSharedProfile,
+  followImport,
   lastProfileKey,
   profileDirFor,
   rememberProfileKey,
@@ -158,5 +159,40 @@ describe("the profile Open Browser opens", () => {
 
     // Open Browser afterwards: the profile the import ran in.
     assert.equal(profileDirFor(lastProfileKey(home), home), profileDirFor("profile-42", home));
+  });
+});
+
+describe("an import of somebody the device is shared with", () => {
+  const openBrowser = () => profileDirFor(lastProfileKey(home), home);
+  /** A session start: the profile's directory is there once Chrome runs in it. */
+  const importRuns = (profileKey: string, ownersImport?: boolean) => {
+    followImport(profileKey, { ownersImport, home });
+    fs.mkdirSync(profileDirFor(profileKey, home), { recursive: true });
+  };
+
+  it("leaves the owner's sign-ins where they are, for the owner's first import", () => {
+    signedIn(openBrowser(), "the owner's");
+
+    importRuns("profile-7", false);
+    assert.equal(signIns(profileDirFor("profile-7", home)), null);
+    assert.equal(signIns(openBrowser()), "the owner's");
+
+    importRuns("profile-42", true);
+    assert.equal(signIns(profileDirFor("profile-42", home)), "the owner's");
+    assert.equal(openBrowser(), profileDirFor("profile-42", home));
+  });
+
+  it("does not change what Open Browser opens", () => {
+    importRuns("profile-42", true);
+    importRuns("profile-7", false);
+    assert.equal(openBrowser(), profileDirFor("profile-42", home));
+  });
+
+  it("counts as the owner's when an older server does not say whose it is", () => {
+    signedIn(openBrowser(), "signed in by hand");
+    importRuns("profile-42");
+    assert.equal(signIns(profileDirFor("profile-42", home)), "signed in by hand");
+    importRuns("profile-43");
+    assert.equal(openBrowser(), profileDirFor("profile-43", home));
   });
 });

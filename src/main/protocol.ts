@@ -94,6 +94,12 @@ export interface TunnelStartSession {
      * back to the shared profile dir).
      */
     profileId?: number;
+    /**
+     * Whether the import is the device owner's own, or of somebody it is
+     * shared with. "Open Browser" follows the owner's imports only. A server
+     * from before this says nothing.
+     */
+    ownersImport?: boolean;
   };
 }
 
