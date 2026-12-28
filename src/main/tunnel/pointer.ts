@@ -3,8 +3,33 @@
  */
 import WebSocket from "ws";
 import { withDirectPageCdp } from "./chrome-window";
+import { inNotches, notchPx } from "../human-input";
 import { log, send } from "./log";
 import { state } from "./state";
+
+/**
+ * Turn the wheel at a point, in whole notches of this system's wheel: a page
+ * can tell any other step from a real one, and older servers send steps of
+ * any size. The pause after each step stays the one it came with.
+ */
+export async function turnWheel(
+  pageWs: Pick<WebSocket, "send">,
+  nextId: () => number,
+  x: number,
+  y: number,
+  steps: { deltaY: number; delayMs: number }[],
+): Promise<void> {
+  for (const { deltaY, delayMs } of inNotches(steps, notchPx(process.platform))) {
+    pageWs.send(
+      JSON.stringify({
+        id: nextId(),
+        method: "Input.dispatchMouseEvent",
+        params: { type: "mouseWheel", x, y, deltaX: 0, deltaY },
+      }),
+    );
+    if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+  }
+}
 
 /**
  * Scroll locally via direct CDP Input.dispatchMouseEvent (mouseWheel).
@@ -25,18 +50,7 @@ export async function handleScrollWheel(
       }),
     );
 
-    for (const step of steps) {
-      pageWs.send(
-        JSON.stringify({
-          id: nextId(),
-          method: "Input.dispatchMouseEvent",
-          params: { type: "mouseWheel", x: mouseX, y: mouseY, deltaX: 0, deltaY: step.deltaY },
-        }),
-      );
-      if (step.delayMs > 0) {
-        await new Promise((r) => setTimeout(r, step.delayMs));
-      }
-    }
+    await turnWheel(pageWs, nextId, mouseX, mouseY, steps);
   });
   log(`Scrolled ${steps.length} steps locally`);
 }
@@ -194,18 +208,11 @@ export async function handleScrollRevealLazyContent(
       );
 
       // Scroll with real mouse wheel events
-      for (let i = 0; i < steps; i++) {
-        const deltaY = 500 + (Math.random() - 0.5) * 400; // 300-700
-        pageWs.send(
-          JSON.stringify({
-            id: nextId(),
-            method: "Input.dispatchMouseEvent",
-            params: { type: "mouseWheel", x: mouseX, y: mouseY, deltaX: 0, deltaY },
-          }),
-        );
-        const delayMs = 80 + Math.random() * 60; // 80-140ms
-        await new Promise((r) => setTimeout(r, delayMs));
-      }
+      const flicks = Array.from({ length: steps }, () => ({
+        deltaY: 500 + (Math.random() - 0.5) * 400, // 300-700
+        delayMs: 80 + Math.random() * 60, // 80-140ms
+      }));
+      await turnWheel(pageWs, nextId, mouseX, mouseY, flicks);
       totalScrollSteps += steps;
 
       // Check if scroll height grew
