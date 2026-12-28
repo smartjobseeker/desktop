@@ -8,6 +8,48 @@ import { log, send } from "./log";
 import { state } from "./state";
 
 /**
+ * Far more than a page is ever scrolled at once: a step, all steps, a pause,
+ * and what is sent for one call: notches, and their pauses together.
+ */
+export const WHEEL_LIMITS = {
+  stepPx: 10_000,
+  totalPx: 50_000,
+  delayMs: 5_000,
+  notches: 500,
+  totalDelayMs: 30_000,
+};
+
+/**
+ * The server's steps as far as this device follows them. They come from the
+ * server, which this client does not take at its word: a step that is no
+ * number, or one of a size no wheel turns, would become millions of notches,
+ * or an endless loop for Infinity. Such a step is dropped, a large one is
+ * capped, and what is past the total is left out.
+ */
+export function boundedWheelSteps(
+  steps: { deltaY: number; delayMs: number }[],
+): { deltaY: number; delayMs: number }[] {
+  if (!Array.isArray(steps)) return [];
+  const kept: { deltaY: number; delayMs: number }[] = [];
+  let total = 0;
+  for (const step of steps) {
+    // Each step turns at least one notch, however small it is.
+    if (kept.length >= WHEEL_LIMITS.notches) break;
+    const deltaY = Number(step?.deltaY);
+    const delayMs = Number(step?.delayMs);
+    if (!Number.isFinite(deltaY)) continue;
+    const size = Math.min(Math.abs(deltaY), WHEEL_LIMITS.stepPx, WHEEL_LIMITS.totalPx - total);
+    if (size <= 0) break;
+    total += size;
+    kept.push({
+      deltaY: Math.sign(deltaY) * size,
+      delayMs: Number.isFinite(delayMs) ? Math.min(Math.max(delayMs, 0), WHEEL_LIMITS.delayMs) : 0,
+    });
+  }
+  return kept;
+}
+
+/**
  * Turn the wheel at a point, in whole notches of this system's wheel: a page
  * can tell any other step from a real one, and older servers send steps of
  * any size. The pause after each step stays the one it came with.
@@ -19,7 +61,12 @@ export async function turnWheel(
   y: number,
   steps: { deltaY: number; delayMs: number }[],
 ): Promise<void> {
-  for (const { deltaY, delayMs } of inNotches(steps, notchPx(process.platform))) {
+  const notches = inNotches(boundedWheelSteps(steps), notchPx(process.platform)).slice(
+    0,
+    WHEEL_LIMITS.notches,
+  );
+  let paused = 0;
+  for (const { deltaY, delayMs } of notches) {
     pageWs.send(
       JSON.stringify({
         id: nextId(),
@@ -27,7 +74,11 @@ export async function turnWheel(
         params: { type: "mouseWheel", x, y, deltaX: 0, deltaY },
       }),
     );
-    if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+    const pause = Math.min(delayMs, WHEEL_LIMITS.totalDelayMs - paused);
+    if (pause > 0) {
+      paused += pause;
+      await new Promise((r) => setTimeout(r, pause));
+    }
   }
 }
 
