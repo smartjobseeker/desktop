@@ -28,7 +28,7 @@ async function main(): Promise<void> {
     const ask = (question: string): Promise<string> =>
       new Promise((resolve) => rl.question(question, resolve));
 
-    config.serverUrl = await ask("Server tunnel URL (e.g., wss://smartjobseeker.com/tunnel): ");
+    config.serverUrl = await ask("Server tunnel URL (e.g., wss://www.smartjobseeker.com/tunnel): ");
     config.apiToken = await ask("API token (from your SJS dashboard): ");
 
     const headedAnswer = (await ask("Show browser window? (Y/n): ")).toLowerCase();

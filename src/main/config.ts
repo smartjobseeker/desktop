@@ -19,7 +19,7 @@ import { platformKeyStore, type KeyStore } from "./key-store";
 export interface AppConfig {
   /** Server preset (production, preview, dev, custom) */
   server: string;
-  /** Server tunnel WebSocket URL (e.g., wss://smartjobseeker.com/tunnel) */
+  /** Server tunnel WebSocket URL (e.g., wss://www.smartjobseeker.com/tunnel) */
   serverUrl: string;
   /** API token for the active server (kept for backward compat) */
   apiToken: string;
