@@ -2,9 +2,12 @@
  * The scripts that click at screen coordinates on macOS and Windows.
  *
  * These cases pin what can be decided from the text: the front-app check
- * comes before the first event, and the Windows script is one line without a
- * double quote. That PowerShell parses the Windows script and compiles its
- * type was checked in a PowerShell container; neither script has clicked
+ * comes after the slow setup and right before the first event, and the
+ * Windows script is one line without a double quote. That PowerShell parses
+ * the Windows script and compiles its type was checked in a PowerShell
+ * container, and on 2026-12-29 it ran there with stand-ins for user32: with
+ * the browser in front it sent the modifiers, the moves and the click in
+ * order, and with another app in front nothing. Neither script has clicked
  * anything on its own system.
  */
 
@@ -29,8 +32,12 @@ describe("the Windows click script", () => {
     assert.equal(script.includes("@"), false);
   });
 
-  it("checks the app in front before anything else", () => {
-    assert.equal(script.startsWith(check), true);
+  it("compiles its type first, and checks the app in front right before the first event", () => {
+    const prepare = script.indexOf("Add-Type -Namespace SJS -Name Mouse");
+    const at = script.indexOf(check);
+    assert.ok(prepare >= 0 && prepare < at);
+    // Nothing between the end of the check and the first event.
+    assert.match(script.slice(at + check.length), /^\[SJS\.Mouse\]::/);
   });
 
   it("stops with the marker, before any event, when its type does not compile", () => {
@@ -74,14 +81,12 @@ describe("the macOS click script", () => {
   const check = frontAppCheckJxa(4242);
   const script = cgEventClickScript(path, "left", ["Meta"], check);
 
-  it("checks the app in front before the first event is posted", () => {
+  it("loads CoreGraphics first, and checks the app in front right before the first event", () => {
     const at = script.indexOf(check);
-    assert.ok(at >= 0);
-    // Every call that posts an event comes after the check; the two function
-    // declarations that contain CGEventPost are only run by those calls.
-    const firstCall = script.search(/^\s*post(Key)?\(/m);
-    assert.ok(firstCall > at);
-    assert.equal(script.slice(0, at).trim(), "");
+    assert.ok(script.indexOf('ObjC.import("CoreGraphics")') < at);
+    // The two function declarations that contain CGEventPost run only when
+    // called, and the first call follows the check with nothing between.
+    assert.match(script.slice(at + check.length), /^\s*post(Key)?\(/);
   });
 
   it("is JavaScript that parses", () => {

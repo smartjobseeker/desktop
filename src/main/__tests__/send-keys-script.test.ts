@@ -7,9 +7,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { powerShellString, sendKeysStatements } from "../send-keys-script";
-
-const send = (literal: string) => `[System.Windows.Forms.SendKeys]::SendWait(${literal})`;
+import { powerShellString, sendKeysLiteral } from "../send-keys-script";
 
 describe("a PowerShell string", () => {
   it("doubles every character PowerShell takes for a single quote", () => {
@@ -26,29 +24,33 @@ describe("a PowerShell string", () => {
   });
 });
 
-describe("the Windows typing statements", () => {
+describe("the keys SendKeys is given", () => {
   it("types a curly apostrophe as text", () => {
-    assert.equal(
-      sendKeysStatements("I\u2019m", 0),
-      [send("'I'"), send("'\u2019\u2019'"), send("'m'")].join("; "),
-    );
+    assert.deepEqual(["I", "\u2019", "m"].map(sendKeysLiteral), ["'I'", "'\u2019\u2019'", "'m'"]);
   });
 
   it("wraps the characters SendKeys reserves", () => {
-    assert.equal(sendKeysStatements("+}", 0), [send("'{+}'"), send("'{}}'")].join("; "));
+    assert.deepEqual(["+", "^", "~", "%", "(", ")", "{", "}", "[", "]"].map(sendKeysLiteral), [
+      "'{+}'",
+      "'{^}'",
+      "'{~}'",
+      "'{%}'",
+      "'{(}'",
+      "'{)}'",
+      "'{{}'",
+      "'{}}'",
+      "'{[}'",
+      "'{]}'",
+    ]);
   });
 
-  it("puts the statement it is given before every character but the first", () => {
-    assert.equal(
-      sendKeysStatements("abc", 0, (typed) => `check ${typed}`),
-      [send("'a'"), "check 1", send("'b'"), "check 2", send("'c'")].join("; "),
-    );
-  });
-
-  it("pauses between characters, not after the last", () => {
-    assert.match(
-      sendKeysStatements("ab", 50),
-      /^\S+\('a'\); Start-Sleep -Milliseconds \d+; \S+\('b'\)$/,
-    );
+  it("leaves every other character as it is", () => {
+    assert.deepEqual(["a", " ", "$", '"', "@"].map(sendKeysLiteral), [
+      "'a'",
+      "' '",
+      "'$'",
+      "'\"'",
+      "'@'",
+    ]);
   });
 });

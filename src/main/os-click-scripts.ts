@@ -2,8 +2,10 @@
  * The scripts that click at screen coordinates on macOS and Windows, as text.
  *
  * Kept apart from the code that runs them so the text can be checked without
- * a Mac or a Windows machine: that each starts with the front-app check
- * (front-app-guard.ts), and that PowerShell can parse the Windows one.
+ * a Mac or a Windows machine: that the front-app check (front-app-guard.ts)
+ * comes after everything that takes time to set up and right before the first
+ * event, and that PowerShell can parse the Windows one. Asked before a slow
+ * step, the answer could be stale by the click.
  */
 
 import { NOT_FRONT } from "./front-app-guard";
@@ -13,7 +15,8 @@ type Point = { x: number; y: number };
 
 /**
  * macOS: a JavaScript for Automation script that posts real mouse events
- * through CoreGraphics. `frontCheck` runs before the first event.
+ * through CoreGraphics. `frontCheck` runs after the bridge to CoreGraphics is
+ * loaded, right before the first event.
  */
 export function cgEventClickScript(
   path: Point[],
@@ -52,9 +55,8 @@ export function cgEventClickScript(
 
   // JXA script. The ObjC bridge accepts plain {x, y} as CGPoint when the
   // function signature expects one — that's how struct passing works in JXA.
-  // `frontCheck` runs before the first event: see front-app-guard.ts.
+  // `frontCheck` runs right before the first event: see front-app-guard.ts.
   const script = `
-    ${frontCheck}
     ObjC.import("CoreGraphics");
     function post(type, x, y, btn) {
       const ev = $.CGEventCreateMouseEvent($(), type, { x: x, y: y }, btn);
@@ -64,6 +66,7 @@ export function cgEventClickScript(
       const ev = $.CGEventCreateKeyboardEvent($(), keyCode, down);
       $.CGEventPost($.kCGHIDEventTap, ev);
     }
+    ${frontCheck}
     ${modKeys.map((k) => `postKey(${k}, true);`).join("\n")}
     ${moves}
     post($.kCGEventMouseMoved, ${lx}, ${ly}, $.${cgButtonConst});
@@ -80,7 +83,9 @@ export function cgEventClickScript(
 
 /**
  * Windows: a PowerShell script that moves the cursor and clicks through
- * user32. `frontCheck` runs before the first event.
+ * user32. `frontCheck` runs after the script's own type is compiled, which
+ * takes Windows PowerShell half a second or more, right before the first
+ * event.
  *
  * One line and no double quote, because the script travels as one
  * command-line argument and Windows mangles quotes inside those; the quotes
@@ -92,8 +97,8 @@ export function cgEventClickScript(
  * not allowed before the string terminator"), so the script never ran and
  * every OS-level click on Windows failed before it started. The script
  * below parses and its type compiles (checked in a PowerShell container on
- * Linux); it has not clicked anything on Windows yet, which is why the
- * caller keeps it switched off there by default.
+ * Linux); it has not clicked anything on Windows yet, which is why input
+ * through the system is off there until a device turns it on.
  *
  * Coordinates: SetCursorPos on a DPI-aware process expects physical px, and
  * the caller scales CSS px by the device pixel ratio first. Untested on
@@ -135,8 +140,7 @@ export function sendInputClickScript(
     `try { $q = [char]34; Add-Type -Namespace SJS -Name Mouse -MemberDefinition (${declaration}) } ` +
     `catch { throw ('${NOT_FRONT}: could not prepare the click: ' + $_) }`;
 
-  const statements = [
-    prepare,
+  const events = [
     ...modVks.map((vk) => `[SJS.Mouse]::keybd_event(${vk}, 0, 0, [IntPtr]::Zero)`),
     ...path.map((p) => `[void][SJS.Mouse]::SetCursorPos(${Math.round(p.x)}, ${Math.round(p.y)})`),
     `[SJS.Mouse]::mouse_event(${f.down}, 0, 0, 0, [IntPtr]::Zero)`,
@@ -147,6 +151,6 @@ export function sendInputClickScript(
       .reverse()
       .map((vk) => `[SJS.Mouse]::keybd_event(${vk}, 0, ${KEYEVENTF_KEYUP}, [IntPtr]::Zero)`),
   ];
-  // `frontCheck` ends with its own separator and runs before everything else.
-  return `${frontCheck}${statements.join("; ")}`;
+  // `frontCheck` ends with its own separator.
+  return `${prepare}; ${frontCheck}${events.join("; ")}`;
 }

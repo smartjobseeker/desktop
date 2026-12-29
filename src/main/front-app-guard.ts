@@ -41,25 +41,34 @@ export const NOT_FRONT = "SJS_NOT_FRONT";
  * unless the process with this id is the frontmost app.
  *
  * Before a keystroke in the middle of a text, `typed` is how many characters
- * went in before it, and the error says so, also when System Events cannot
- * say which app is in front: the caller types the rest through the browser,
- * and a stop without the count would have it type the whole text again.
+ * went in before it (`TypedCount`), and the error says so, also when System
+ * Events cannot say which app is in front: the caller types the rest through
+ * the browser, and a stop without the count would have it type the whole text
+ * again.
  */
-export function frontAppCheckAppleScript(browserPid: number, typed?: number): string {
+export function frontAppCheckAppleScript(browserPid: number, typed?: TypedCount): string {
   const front = "unix id of first application process whose frontmost is true";
   if (typed === undefined) {
     return `if (${front}) is not ${pid(browserPid)} then error "${NOT_FRONT}"`;
   }
-  const stop = `${NOT_FRONT} after ${count(typed)}`;
+  const stop = `"${NOT_FRONT} after " & ${countIn(typed)}`;
   return [
     "try",
     `set sjsFront to ${front}`,
     "on error sjsReason",
-    `error "${stop}: could not ask: " & sjsReason`,
+    `error ${stop} & ": could not ask: " & sjsReason`,
     "end try",
-    `if sjsFront is not ${pid(browserPid)} then error "${stop}"`,
+    `if sjsFront is not ${pid(browserPid)} then error ${stop}`,
   ].join("\n");
 }
+
+/**
+ * How many characters went in before a check: a number, or `{ counter }`, an
+ * expression of the script's own that holds it while the script runs (the
+ * typing loops' counters, typing-scripts.ts). Never outside input: it is
+ * written into the script as it is.
+ */
+export type TypedCount = number | { counter: string };
 
 /**
  * JavaScript for Automation, for the start of a click script: stop unless the
@@ -125,14 +134,14 @@ export function foregroundCheckPowerShell(browserPid: number): string {
  * so. It uses the type `foregroundCheckPowerShell` adds, so it only goes after
  * that check, in the same script.
  */
-export function foregroundRecheckPowerShell(browserPid: number, typed: number): string {
+export function foregroundRecheckPowerShell(browserPid: number, typed: TypedCount): string {
   // The count is joined on when the check fails, not written out here.
   // PowerShell's error output quotes the line of the script it stopped at,
-  // and that line holds the checks before and after this one: only the
-  // message itself is to read as "after N" (`typedBeforeNotFront`).
+  // and that line holds the check itself: only the message is to read as
+  // "after N" (`typedBeforeNotFront`).
   return (
     `try { ${foregroundComparison(browserPid)} } ` +
-    `catch { throw ('${NOT_FRONT} after ' + ${count(typed)} + ': ' + $_) }`
+    `catch { throw ('${NOT_FRONT} after ' + ${countIn(typed)} + ': ' + $_) }`
   );
 }
 
@@ -145,9 +154,11 @@ function foregroundComparison(browserPid: number): string {
   );
 }
 
-function count(typed: number): number {
+/** `typed` as the script is to read it. */
+function countIn(typed: TypedCount): string {
+  if (typeof typed !== "number") return typed.counter;
   if (!Number.isInteger(typed) || typed < 0) throw new Error("not a count of characters");
-  return typed;
+  return String(typed);
 }
 
 /** A process id as it may be written into a script: a positive whole number, nothing else. */

@@ -34,11 +34,19 @@ describe("the macOS check", () => {
         "try",
         "set sjsFront to unix id of first application process whose frontmost is true",
         "on error sjsReason",
-        'error "SJS_NOT_FRONT after 3: could not ask: " & sjsReason',
+        'error "SJS_NOT_FRONT after " & 3 & ": could not ask: " & sjsReason',
         "end try",
-        'if sjsFront is not 4242 then error "SJS_NOT_FRONT after 3"',
+        'if sjsFront is not 4242 then error "SJS_NOT_FRONT after " & 3',
       ].join("\n"),
     );
+  });
+});
+
+describe("the macOS check in a loop", () => {
+  it("takes the count from the script's own counter", () => {
+    const check = frontAppCheckAppleScript(4242, { counter: "(i - 1)" });
+    assert.match(check, /^if sjsFront is not 4242 then error "SJS_NOT_FRONT after " & \(i - 1\)$/m);
+    assert.match(check, /^error "SJS_NOT_FRONT after " & \(i - 1\) & ": could not ask: "/m);
   });
 });
 
@@ -76,6 +84,13 @@ describe("the Windows check in the middle of a text", () => {
 
   it("stops with the marker and how many characters went in, also when it cannot run", () => {
     assert.match(recheck, /\} catch \{ throw \('SJS_NOT_FRONT after ' \+ 3 \+ ': ' \+ \$_\) \}$/);
+  });
+
+  it("takes the count from the script's own counter, for a loop", () => {
+    assert.match(
+      foregroundRecheckPowerShell(4242, { counter: "$i" }),
+      /\} catch \{ throw \('SJS_NOT_FRONT after ' \+ \$i \+ ': ' \+ \$_\) \}$/,
+    );
   });
 
   it("does not read as a stop after a count in its own text, which an error quotes", () => {

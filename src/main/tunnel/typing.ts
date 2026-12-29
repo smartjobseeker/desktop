@@ -1,20 +1,18 @@
 /**
  * Typing through the system's keyboard, or through the browser when it must not.
  */
-import {
-  NOT_FRONT,
-  foregroundCheckPowerShell,
-  frontAppCheckAppleScript,
-  typedBeforeNotFront,
-} from "../front-app-guard";
+import { NOT_FRONT, typedBeforeNotFront } from "../front-app-guard";
 import { isPlainText } from "../page-focus";
 import { systemCanType } from "../typeable-text";
 import {
+  WINDOWS_SCRIPT_LIMIT,
   cdpClearKeyEvents,
   charPause,
   osascriptClearScript,
+  osascriptEnterScript,
   osascriptTypingScript,
   sendKeysClearScript,
+  sendKeysEnterScript,
   sendKeysTypingScript,
   typeCharByChar,
 } from "../typing-scripts";
@@ -59,11 +57,12 @@ async function typeViaOsascript(text: string, charDelayMs: number): Promise<void
  * (typing-scripts.ts). SendKeys synthesizes real Win32 keyboard events.
  */
 async function typeViaSendKeys(text: string, charDelayMs: number): Promise<void> {
-  await runProc("powershell", [
-    "-NoProfile",
-    "-Command",
-    sendKeysTypingScript(text, charDelayMs, browserPid()),
-  ]);
+  const script = sendKeysTypingScript(text, charDelayMs, browserPid());
+  // Windows refuses a longer command line, and nothing would be typed.
+  if (script.length > WINDOWS_SCRIPT_LIMIT) {
+    throw new Error(`the text makes a ${script.length}-character script, too long for Windows`);
+  }
+  await runProc("powershell", ["-NoProfile", "-Command", script]);
 }
 
 /**
@@ -141,16 +140,9 @@ async function pressEnterOsLevel(): Promise<void> {
     if (!(await isChromeFocusedLinux())) throw new Error(NOT_FRONT);
     await runProc("xdotool", ["key", "Return"]);
   } else if (process.platform === "darwin") {
-    await runProc("osascript", [
-      "-e",
-      `tell application "System Events"\n${frontAppCheckAppleScript(browserPid())}\nkey code 36\nend tell`,
-    ]);
+    await runProc("osascript", ["-e", osascriptEnterScript(browserPid())]);
   } else if (process.platform === "win32") {
-    await runProc("powershell", [
-      "-NoProfile",
-      "-Command",
-      `${foregroundCheckPowerShell(browserPid())}Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('~')`,
-    ]);
+    await runProc("powershell", ["-NoProfile", "-Command", sendKeysEnterScript(browserPid())]);
   } else {
     throw new Error(`Unsupported platform for OS-level Enter: ${process.platform}`);
   }
@@ -251,9 +243,11 @@ export async function handleTypeText(
   let rest = text;
   if (osTyper) {
     let typedAll = false;
+    const started = Date.now();
     try {
       if (text) await osTyper(text, charDelayMs);
       typedAll = true;
+      const tookMs = Date.now() - started;
       if (submitAfter) {
         // Brief settle so the page processes the typing event before we hit Enter.
         if (text) await new Promise((r) => setTimeout(r, 80 + Math.random() * 60));
@@ -265,8 +259,11 @@ export async function handleTypeText(
           await pressEnterThroughBrowser();
         }
       }
+      // The time a character took, against the pace asked: the server waits
+      // about the pace plus 30 ms a character before it goes on.
       log(
-        `Typed ${text.length} chars via ${osMethod}${submitAfter ? " + Enter" : ""} (${charDelayMs}ms/char)`,
+        `Typed ${text.length} chars via ${osMethod}${submitAfter ? " + Enter" : ""} in ${tookMs} ms` +
+          ` (${charDelayMs}ms/char asked, ${text ? Math.round(tookMs / text.length) : 0}ms/char taken)`,
       );
       if (requestId) send({ type: "typeTextResponse", requestId, success: true });
       return;
@@ -284,8 +281,13 @@ export async function handleTypeText(
     }
   }
 
-  await withDirectPageCdp("typeText", 30_000, async (pageWs, nextId) => {
+  // Long enough for the whole text at its pace. A fixed 30 s stopped a text of
+  // about 400 characters at 75 ms each, and the keys after it went nowhere.
+  const cdpTimeoutMs = 30_000 + rest.length * (Math.max(charDelayMs, 0) * 1.4 + 20);
+  await withDirectPageCdp("typeText", cdpTimeoutMs, async (pageWs, nextId) => {
     for (const char of rest) {
+      // Closed (by the timeout), a send is dropped without an error.
+      if (pageWs.readyState !== pageWs.OPEN) throw new Error("the page's connection closed");
       pageWs.send(
         JSON.stringify({
           id: nextId(),

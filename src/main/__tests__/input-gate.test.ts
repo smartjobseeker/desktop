@@ -8,6 +8,9 @@ import { afterEach, describe, it } from "node:test";
 import { systemInputOff, systemInputSwitchCounts } from "../tunnel/input-gate";
 import { state } from "../tunnel/state";
 
+// Read before any case here sets it; each test file runs in a process of its own.
+const atStart = state.systemInput;
+
 afterEach(() => {
   state.systemInput = false;
 });
@@ -31,6 +34,6 @@ describe("typing and clicking through the system", () => {
   });
 
   it("start off before a device has connected", () => {
-    assert.equal(state.systemInput, false);
+    assert.equal(atStart, false);
   });
 });
