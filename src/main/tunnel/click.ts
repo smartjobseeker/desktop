@@ -330,19 +330,20 @@ export async function handleClickElement(
 
 /**
  * Click at viewport-relative CSS-pixel coordinates without resolving a
- * selector. Used by the cloud's humanType to focus an input before xdotool
- * typing — site-agnostic (works with shadow DOM, iframes, dynamic IDs)
- * since the caller already has a Playwright element handle and just needs
- * OS-level focus to land on its bounding box.
+ * selector. Used by the cloud's humanType to focus an input before typing,
+ * site-agnostic (works with shadow DOM, iframes, dynamic IDs) since the
+ * caller already has a Playwright element handle and just needs the focus to
+ * land on its bounding box.
  *
- * No CDP fallback: the entire point is to move OS keyboard focus, and a
- * CDP-only click would leave focus on the omnibox so the next xdotool
- * keystrokes leak there. We error out instead and let the caller decide.
- *
- * On Linux, if Chrome doesn't currently own X focus we still error out —
- * an xdotool click would either yank the user's cursor or fire on the
- * wrong window. The caller's focus-verification check in `humanType` will
- * surface this cleanly.
+ * Through the system where it may (os-click.ts), so that the system's
+ * keyboard focus follows and typing through the system lands in the page.
+ * Through the browser otherwise: on macOS and Windows while input through the
+ * system is off on the device, and on Linux when Chrome does not have the X
+ * focus and is not brought forward. A click through the browser moves the
+ * page's focus only, and the typing after it then goes through the browser
+ * too (typing.ts asks first whether a page has the keyboard). The caller's
+ * check of `document.activeElement` in `humanType` catches a click that
+ * missed.
  */
 export async function handleClickAt(
   requestId: string,
