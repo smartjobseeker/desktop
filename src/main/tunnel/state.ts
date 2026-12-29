@@ -57,6 +57,13 @@ interface TunnelState {
    * switched off stays off whatever the server asks.
    */
   showBrowserWindow: boolean;
+  /**
+   * Whether this device's owner turned on typing and clicking through the
+   * system (the settings' `systemInput`). It counts on macOS and Windows only
+   * (input-gate.ts), and is set when the device connects and again whenever
+   * the setting is saved, so a change counts from the next action on.
+   */
+  systemInput: boolean;
 }
 
 export const state: TunnelState = {
@@ -72,6 +79,7 @@ export const state: TunnelState = {
   cloudLogsEnabled: false,
   pendingStopSession: false,
   showBrowserWindow: true,
+  systemInput: false,
 };
 
 export type TunnelStatus =

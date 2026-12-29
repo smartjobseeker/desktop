@@ -40,6 +40,10 @@
   let headed = true;
   let autoConnect = false;
   let autoReconnect = true;
+  // Typing and clicking through the system: off until the owner turns it on,
+  // and a setting on macOS and Windows only (the sidecar's tunnel/input-gate.ts).
+  let systemInput = false;
+  let platform = "";
   let status = "disconnected";
   let chromeVersion: string | null = null;
   let chromeDownloadPercent = 0;
@@ -110,6 +114,8 @@
           autoConnect = msg.autoConnect ?? false;
           headed = msg.headed ?? true;
           autoReconnect = msg.autoReconnect ?? true;
+          systemInput = msg.systemInput ?? false;
+          platform = msg.platform ?? "";
           chromeVersion = msg.chromeVersion;
           // Migrate: detect server preset from known URLs
           if (serverUrl && !server) {
@@ -328,6 +334,7 @@
       autoConnect,
       headed,
       autoReconnect,
+      systemInput,
     });
   }
 
@@ -696,6 +703,20 @@
         />
         Auto-reconnect on unexpected disconnect
       </label>
+
+      {#if platform === "darwin" || platform === "win32"}
+        <label class="checkbox">
+          <input
+            type="checkbox"
+            bind:checked={systemInput}
+            on:change={async () => {
+              await tick();
+              handleSaveConfig();
+            }}
+          />
+          Type and click through {platform === "darwin" ? "macOS" : "Windows"} (leave off unless we ask)
+        </label>
+      {/if}
 
       <div class="actions">
         {#if signIn !== "off"}

@@ -38,6 +38,13 @@ describe("the Windows typing statements", () => {
     assert.equal(sendKeysStatements("+}", 0), [send("'{+}'"), send("'{}}'")].join("; "));
   });
 
+  it("puts the statement it is given before every character but the first", () => {
+    assert.equal(
+      sendKeysStatements("abc", 0, (typed) => `check ${typed}`),
+      [send("'a'"), "check 1", send("'b'"), "check 2", send("'c'")].join("; "),
+    );
+  });
+
   it("pauses between characters, not after the last", () => {
     assert.match(
       sendKeysStatements("ab", 50),

@@ -22,6 +22,13 @@
  * under that point. The click scripts stop with `NOT_FRONT` before the first
  * event, and the caller clicks through the browser instead.
  *
+ * A text is typed a character at a time at a person's pace, so it takes
+ * seconds, and a click into another app meanwhile would hand that app the rest
+ * of it. The typing scripts therefore ask again before every keystroke, not
+ * only before the first, and say in their error how many characters went in
+ * (`typedBeforeNotFront`), so the caller types only the rest through the
+ * browser.
+ *
  * None of these scripts has been run on its own system by the people who
  * wrote them; see the review notes (3.1) before trusting them.
  */
@@ -32,9 +39,26 @@ export const NOT_FRONT = "SJS_NOT_FRONT";
 /**
  * AppleScript, for inside a `tell application "System Events"` block: stop
  * unless the process with this id is the frontmost app.
+ *
+ * Before a keystroke in the middle of a text, `typed` is how many characters
+ * went in before it, and the error says so, also when System Events cannot
+ * say which app is in front: the caller types the rest through the browser,
+ * and a stop without the count would have it type the whole text again.
  */
-export function frontAppCheckAppleScript(browserPid: number): string {
-  return `if (unix id of first application process whose frontmost is true) is not ${pid(browserPid)} then error "${NOT_FRONT}"`;
+export function frontAppCheckAppleScript(browserPid: number, typed?: number): string {
+  const front = "unix id of first application process whose frontmost is true";
+  if (typed === undefined) {
+    return `if (${front}) is not ${pid(browserPid)} then error "${NOT_FRONT}"`;
+  }
+  const stop = `${NOT_FRONT} after ${count(typed)}`;
+  return [
+    "try",
+    `set sjsFront to ${front}`,
+    "on error sjsReason",
+    `error "${stop}: could not ask: " & sjsReason`,
+    "end try",
+    `if sjsFront is not ${pid(browserPid)} then error "${stop}"`,
+  ].join("\n");
 }
 
 /**
@@ -59,6 +83,18 @@ export function stoppedNotFront(error: unknown): boolean {
 }
 
 /**
+ * How many characters a typing script put in before a check stopped it, in
+ * the string's own units (`text.slice` takes it as it is): 0 when it stopped
+ * before the first, and for any other failure, which has the browser type the
+ * whole text again, as every failure did before the checks counted.
+ */
+export function typedBeforeNotFront(error: unknown): number {
+  const message = error instanceof Error ? error.message : String(error);
+  const match = message.match(new RegExp(`${NOT_FRONT} after (\\d+)`));
+  return match ? Number(match[1]) : 0;
+}
+
+/**
  * PowerShell statements: stop unless the process with this id owns the
  * foreground window. Ends with a semicolon, ready to be followed by the
  * keystrokes.
@@ -78,11 +114,40 @@ export function foregroundCheckPowerShell(browserPid: number): string {
     `try { ` +
     `$q = [char]34; ` +
     `Add-Type -Namespace SJS -Name FrontApp -MemberDefinition (${declaration}); ` +
-    `[uint32]$front = 0; ` +
-    `[void][SJS.FrontApp]::GetWindowThreadProcessId([SJS.FrontApp]::GetForegroundWindow(), [ref]$front); ` +
-    `if ($front -ne ${pid(browserPid)}) { throw 'other app in front' } ` +
+    `${foregroundComparison(browserPid)} ` +
     `} catch { throw ('${NOT_FRONT}: ' + $_) }; `
   );
+}
+
+/**
+ * The Windows check again, as one statement, for before a keystroke in the
+ * middle of a text: `typed` characters went in before it, and the error says
+ * so. It uses the type `foregroundCheckPowerShell` adds, so it only goes after
+ * that check, in the same script.
+ */
+export function foregroundRecheckPowerShell(browserPid: number, typed: number): string {
+  // The count is joined on when the check fails, not written out here.
+  // PowerShell's error output quotes the line of the script it stopped at,
+  // and that line holds the checks before and after this one: only the
+  // message itself is to read as "after N" (`typedBeforeNotFront`).
+  return (
+    `try { ${foregroundComparison(browserPid)} } ` +
+    `catch { throw ('${NOT_FRONT} after ' + ${count(typed)} + ': ' + $_) }`
+  );
+}
+
+/** Whether the foreground window is the browser's, given the type the check adds. */
+function foregroundComparison(browserPid: number): string {
+  return (
+    `[uint32]$front = 0; ` +
+    `[void][SJS.FrontApp]::GetWindowThreadProcessId([SJS.FrontApp]::GetForegroundWindow(), [ref]$front); ` +
+    `if ($front -ne ${pid(browserPid)}) { throw 'other app in front' }`
+  );
+}
+
+function count(typed: number): number {
+  if (!Number.isInteger(typed) || typed < 0) throw new Error("not a count of characters");
+  return typed;
 }
 
 /** A process id as it may be written into a script: a positive whole number, nothing else. */

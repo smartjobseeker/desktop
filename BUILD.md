@@ -33,8 +33,17 @@ when typing into the live browser, falling back to CDP if unavailable:
 | Platform | Tool | Notes |
 | --- | --- | --- |
 | Linux | `xdotool` | Install via package manager; declared as deb/rpm dep |
-| macOS | `osascript` | Built in; **first run** asks for Accessibility permission. If denied, falls back to CDP |
-| Windows | PowerShell `SendKeys` | Built in |
+| macOS | `osascript` | Built in; off until turned on (below). The first use asks for Accessibility permission. If denied, falls back to CDP |
+| Windows | PowerShell `SendKeys` | Built in; off until turned on (below) |
+
+On macOS and Windows, typing and clicking through the system are off on a
+device until its owner ticks **Type and click through macOS** (or Windows) in
+the app; until then both go through CDP (`systemInput` in the settings file,
+`src/main/tunnel/input-gate.ts`). Their scripts had not run on either system
+when they were written, so each device is turned on in a watched first run.
+Every keystroke asks first whether our browser is the app in front, and a
+text stopped part of the way is finished through CDP from where it stopped
+(`src/main/typing-scripts.ts`).
 
 ### Signing in
 

@@ -38,6 +38,7 @@ const settings: AppConfig = {
   autoConnect: false,
   headed: true,
   autoReconnect: true,
+  systemInput: false,
 };
 
 // No key store in these cases (`null`): the keys stay in the file, and a test
@@ -59,5 +60,28 @@ describe("the settings file", { skip: !posix }, () => {
     await saveConfig(settings, null);
 
     assert.equal(fs.statSync(settingsFile()).mode & 0o777, 0o600);
+  });
+});
+
+describe("typing and clicking through the system", { skip: !posix }, () => {
+  it("are off on a fresh install", async () => {
+    assert.equal((await loadConfig(null)).systemInput, false);
+  });
+
+  it("are off for a settings file saved before the setting existed", async () => {
+    const { systemInput: _, ...older } = settings;
+    fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+    fs.writeFileSync(settingsFile(), JSON.stringify(older), { mode: 0o600 });
+
+    const loaded = await loadConfig(null);
+
+    assert.equal(loaded.systemInput, false);
+    assert.equal(loaded.apiToken, "device-key");
+  });
+
+  it("stay on once the device's owner turned them on", async () => {
+    await saveConfig({ ...settings, systemInput: true }, null);
+
+    assert.equal((await loadConfig(null)).systemInput, true);
   });
 });

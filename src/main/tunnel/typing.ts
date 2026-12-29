@@ -1,124 +1,133 @@
 /**
  * Typing through the system's keyboard, or through the browser when it must not.
  */
-import { foregroundCheckPowerShell, frontAppCheckAppleScript } from "../front-app-guard";
+import {
+  NOT_FRONT,
+  foregroundCheckPowerShell,
+  frontAppCheckAppleScript,
+  typedBeforeNotFront,
+} from "../front-app-guard";
 import { isPlainText } from "../page-focus";
-import { sendKeysStatements } from "../send-keys-script";
 import { systemCanType } from "../typeable-text";
+import {
+  cdpClearKeyEvents,
+  charPause,
+  osascriptClearScript,
+  osascriptTypingScript,
+  sendKeysClearScript,
+  sendKeysTypingScript,
+  typeCharByChar,
+} from "../typing-scripts";
 import { runProc } from "./run-process";
 import { browserPid, withDirectPageCdp } from "./chrome-window";
 import { isChromeFocusedLinux } from "./linux-window";
 import { log, send } from "./log";
-import { deviceRulesHold, somePageHasKeyboard } from "./input-gate";
+import { deviceRulesHold, somePageHasKeyboard, systemInputOff } from "./input-gate";
 
 /**
  * Linux: type each character via xdotool with random delay between chars.
- * Produces real X11 keypress events, the same ones manual input does.
+ * Produces real X11 keypress events, the same ones manual input does. The
+ * window system is asked before every character whether Chrome still has the
+ * keyboard (typing-scripts.ts).
  */
 async function typeViaXdotool(text: string, charDelayMs: number): Promise<void> {
-  for (const ch of text) {
-    await runProc("xdotool", ["type", "--delay", "0", "--", ch]);
-    if (charDelayMs > 0) {
-      const variance = charDelayMs * 0.4;
-      const delay = charDelayMs + (Math.random() * 2 - 1) * variance;
-      await new Promise((r) => setTimeout(r, Math.max(8, delay)));
-    }
-  }
+  await typeCharByChar(text, {
+    type: (ch) => runProc("xdotool", ["type", "--delay", "0", "--", ch]),
+    stillInFront: () => isChromeFocusedLinux(),
+    pause: () =>
+      charDelayMs > 0
+        ? new Promise((r) => setTimeout(r, charPause(charDelayMs)))
+        : Promise.resolve(),
+  });
 }
 
 /**
- * macOS: build a single AppleScript that issues `keystroke` + `delay` per
- * char. One osascript invocation total — avoids the ~150ms startup overhead
- * per character. Generates real OS-level key events through System Events.
+ * macOS: one AppleScript that issues a keystroke and a delay per character,
+ * through System Events, each keystroke after the check that our browser is
+ * the app in front (typing-scripts.ts).
  *
  * Note: requires Accessibility permission for the host app. Without it,
  * osascript fails and we fall back to CDP.
  */
 async function typeViaOsascript(text: string, charDelayMs: number): Promise<void> {
-  const escapeApplescript = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-  const lines: string[] = [];
-  for (let i = 0; i < text.length; i++) {
-    lines.push(`keystroke "${escapeApplescript(text[i])}"`);
-    if (i < text.length - 1 && charDelayMs > 0) {
-      const variance = charDelayMs * 0.4;
-      const delay = Math.max(8, charDelayMs + (Math.random() * 2 - 1) * variance);
-      lines.push(`delay ${(delay / 1000).toFixed(3)}`);
-    }
-  }
-  // The keystrokes go to the app in front, so the script first makes sure
-  // that is our browser (front-app-guard.ts).
-  const script = `tell application "System Events"\n${frontAppCheckAppleScript(browserPid())}\n${lines.join("\n")}\nend tell`;
-  await runProc("osascript", ["-e", script]);
+  await runProc("osascript", ["-e", osascriptTypingScript(text, charDelayMs, browserPid())]);
 }
 
 /**
- * Windows: build a single PowerShell that calls SendKeys + Start-Sleep per
- * char (send-keys-script.ts). SendKeys synthesizes real Win32 keyboard events.
+ * Windows: one PowerShell command that calls SendKeys and Start-Sleep per
+ * character, each after the check that our browser owns the foreground window
+ * (typing-scripts.ts). SendKeys synthesizes real Win32 keyboard events.
  */
 async function typeViaSendKeys(text: string, charDelayMs: number): Promise<void> {
-  // The keystrokes go to the window in front, so the script first makes
-  // sure that is our browser's (front-app-guard.ts).
-  const script = `${foregroundCheckPowerShell(browserPid())}Add-Type -AssemblyName System.Windows.Forms; ${sendKeysStatements(text, charDelayMs)}`;
-  await runProc("powershell", ["-NoProfile", "-Command", script]);
+  await runProc("powershell", [
+    "-NoProfile",
+    "-Command",
+    sendKeysTypingScript(text, charDelayMs, browserPid()),
+  ]);
 }
 
 /**
  * Clear the focused input via OS-level select-all + delete. Same path as
  * handleTypeText: xdotool / osascript / SendKeys produce real OS keyboard
- * events, with CDP as the fallback.
+ * events, with CDP as the fallback, and CDP only where input through the
+ * system is off (input-gate.ts).
  */
 export async function handleClearInput(): Promise<void> {
   const platform = process.platform;
-  try {
-    if (platform === "linux") {
-      if (!(await isChromeFocusedLinux())) {
-        log("Chrome not focused, clearing via CDP to avoid input leakage");
-      } else {
-        // xdotool can chain keys in a single call: ctrl+a then BackSpace
-        await runProc("xdotool", ["key", "ctrl+a", "BackSpace"]);
-        log("Cleared input via xdotool");
-        return;
-      }
+  const off = systemInputOff();
+  if (off) log(`${off}, clearing via CDP`);
+  else {
+    try {
+      if (await clearThroughSystem(platform)) return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      log(`OS-level clearInput failed (${msg}), falling back to CDP`);
     }
-    if (platform === "darwin") {
-      // System Events: Cmd+A select all, then key code 51 (delete/backspace)
-      // Select-all and delete in whichever app is in front would empty
-      // someone's document, so the script checks first (front-app-guard.ts).
-      const script = `tell application "System Events"\n${frontAppCheckAppleScript(browserPid())}\nkeystroke "a" using command down\ndelay 0.05\nkey code 51\nend tell`;
-      await runProc("osascript", ["-e", script]);
-      log("Cleared input via osascript");
-      return;
-    }
-    if (platform === "win32") {
-      // SendKeys: ^a = Ctrl+A, {BACKSPACE} = backspace
-      const script = `${foregroundCheckPowerShell(browserPid())}Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 50; [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')`;
-      await runProc("powershell", ["-NoProfile", "-Command", script]);
-      log("Cleared input via SendKeys");
-      return;
-    }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    log(`OS-level clearInput failed (${msg}), falling back to CDP`);
   }
 
-  // CDP fallback
+  // CDP fallback: key events that carry their editing command (typing-scripts.ts)
+  const { selectAll, remove } = cdpClearKeyEvents();
   await withDirectPageCdp("clearInput", 30_000, async (pageWs, nextId) => {
-    const sendKey = (eventType: string, key: string, code: string, modifiers = 0) => {
-      pageWs.send(
-        JSON.stringify({
-          id: nextId(),
-          method: "Input.dispatchKeyEvent",
-          params: { type: eventType, key, code, modifiers },
-        }),
-      );
-    };
-    sendKey("keyDown", "a", "KeyA", 2); // Ctrl modifier
-    sendKey("keyUp", "a", "KeyA", 2);
+    const dispatch = (params: Record<string, unknown>) =>
+      pageWs.send(JSON.stringify({ id: nextId(), method: "Input.dispatchKeyEvent", params }));
+    selectAll.forEach(dispatch);
     await new Promise((r) => setTimeout(r, 50));
-    sendKey("keyDown", "Backspace", "Backspace");
-    sendKey("keyUp", "Backspace", "Backspace");
+    remove.forEach(dispatch);
   });
   log("Cleared input via CDP");
+}
+
+/**
+ * Select-all and delete through the system's keyboard. False when it was not
+ * tried (the log says why), and throws when it failed: either way the caller
+ * clears through the browser instead.
+ */
+async function clearThroughSystem(platform: NodeJS.Platform): Promise<boolean> {
+  if (platform === "linux") {
+    if (!(await isChromeFocusedLinux())) {
+      log("Chrome not focused, clearing via CDP to avoid input leakage");
+      return false;
+    }
+    // xdotool can chain keys in a single call: ctrl+a then BackSpace
+    await runProc("xdotool", ["key", "ctrl+a", "BackSpace"]);
+    log("Cleared input via xdotool");
+    return true;
+  }
+  if (platform === "darwin") {
+    // System Events: Cmd+A select all, then key code 51 (delete/backspace).
+    // Select-all and delete in whichever app is in front would empty
+    // someone's document, so the script checks before each (typing-scripts.ts).
+    await runProc("osascript", ["-e", osascriptClearScript(browserPid())]);
+    log("Cleared input via osascript");
+    return true;
+  }
+  if (platform === "win32") {
+    // SendKeys: ^a = Ctrl+A, {BACKSPACE} = backspace, each after the check
+    await runProc("powershell", ["-NoProfile", "-Command", sendKeysClearScript(browserPid())]);
+    log("Cleared input via SendKeys");
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -127,6 +136,9 @@ export async function handleClearInput(): Promise<void> {
  */
 async function pressEnterOsLevel(): Promise<void> {
   if (process.platform === "linux") {
+    // Asked again, as before every keystroke of the text (typing-scripts.ts):
+    // Enter in another app would send or confirm something there.
+    if (!(await isChromeFocusedLinux())) throw new Error(NOT_FRONT);
     await runProc("xdotool", ["key", "Return"]);
   } else if (process.platform === "darwin") {
     await runProc("osascript", [
@@ -176,7 +188,9 @@ async function pressEnterThroughBrowser(): Promise<void> {
  *
  * Falls back to CDP Input.dispatchKeyEvent if the OS-level path fails.
  * OS-level input is the path a keyboard takes, so CDP is only the last
- * resort.
+ * resort, except on macOS and Windows while input through the system is off
+ * on the device (input-gate.ts). When the OS-level path stops in the middle
+ * of the text because the browser left the front, CDP types the rest.
  *
  * If submitAfter is true, presses Enter at the end (also via OS-level).
  */
@@ -200,6 +214,11 @@ export async function handleTypeText(
     osTyper = typeViaSendKeys;
   }
 
+  const off = systemInputOff();
+  if (osTyper && off) {
+    log(`${off}, typing via CDP`);
+    osTyper = null;
+  }
   // On Linux, xdotool/XTest sends keys to whichever window owns X focus —
   // so if the user has tabbed away to another app, our keystrokes would
   // leak into that app. Skip OS-level injection (and fall through to CDP)
@@ -227,9 +246,14 @@ export async function handleTypeText(
     osTyper = null;
   }
 
+  // What is left for the browser to type: all of it, unless the OS-level path
+  // stopped part of the way through.
+  let rest = text;
   if (osTyper) {
+    let typedAll = false;
     try {
       if (text) await osTyper(text, charDelayMs);
+      typedAll = true;
       if (submitAfter) {
         // Brief settle so the page processes the typing event before we hit Enter.
         if (text) await new Promise((r) => setTimeout(r, 80 + Math.random() * 60));
@@ -248,12 +272,20 @@ export async function handleTypeText(
       return;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      log(`${osMethod} typing failed (${msg}), falling back to CDP`);
+      // Typed again from the start, the part that went in would be there twice.
+      const typed = typedAll ? text.length : typedBeforeNotFront(err);
+      rest = text.slice(typed);
+      log(
+        typedAll
+          ? `${osMethod} Enter failed (${msg}), Enter via CDP`
+          : `${osMethod} typing failed (${msg}), falling back to CDP` +
+              (typed > 0 ? ` for the last ${rest.length} of ${text.length} chars` : ""),
+      );
     }
   }
 
   await withDirectPageCdp("typeText", 30_000, async (pageWs, nextId) => {
-    for (const char of text) {
+    for (const char of rest) {
       pageWs.send(
         JSON.stringify({
           id: nextId(),
@@ -269,11 +301,7 @@ export async function handleTypeText(
         }),
       );
 
-      if (charDelayMs > 0) {
-        const variance = charDelayMs * 0.4;
-        const delay = charDelayMs + (Math.random() * 2 - 1) * variance;
-        await new Promise((r) => setTimeout(r, Math.max(8, delay)));
-      }
+      if (charDelayMs > 0) await new Promise((r) => setTimeout(r, charPause(charDelayMs)));
     }
     if (submitAfter) {
       pageWs.send(
@@ -293,7 +321,7 @@ export async function handleTypeText(
     }
   });
   log(
-    `Typed ${text.length} chars locally via CDP${submitAfter ? " + Enter" : ""} (${charDelayMs}ms/char)`,
+    `Typed ${rest.length} chars locally via CDP${submitAfter ? " + Enter" : ""} (${charDelayMs}ms/char)`,
   );
   if (requestId) send({ type: "typeTextResponse", requestId, success: true });
 }

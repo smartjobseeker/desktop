@@ -33,6 +33,12 @@ export interface AppConfig {
   headed: boolean;
   /** Auto-reconnect on unexpected disconnect */
   autoReconnect: boolean;
+  /**
+   * Type and click through the system on macOS and Windows, where it is off
+   * until the device's owner turns it on (tunnel/input-gate.ts). Linux
+   * ignores it.
+   */
+  systemInput: boolean;
 }
 
 /** Where the device keys rest after a load or a save. */
@@ -55,6 +61,7 @@ const DEFAULT_CONFIG: AppConfig = {
   autoConnect: false,
   headed: true,
   autoReconnect: true,
+  systemInput: false,
 };
 
 /** What the file holds besides the settings when the keys are in a store. */

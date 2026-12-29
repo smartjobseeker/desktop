@@ -60,6 +60,7 @@ const settings: AppConfig = {
   autoConnect: false,
   headed: true,
   autoReconnect: true,
+  systemInput: false,
 };
 
 /** A key store in memory, which can be told to fail in the ways a real one might. */

@@ -6,7 +6,7 @@ import { NOT_FRONT, foregroundCheckPowerShell, frontAppCheckJxa } from "../front
 import { cgEventClickScript, sendInputClickScript } from "../os-click-scripts";
 import { runProcCapture } from "./run-process";
 import { log } from "./log";
-import { deviceRulesHold } from "./input-gate";
+import { deviceRulesHold, systemInputOff } from "./input-gate";
 import { browserPid } from "./chrome-window";
 
 // =============================================================================
@@ -248,19 +248,16 @@ function clickViaSendInput(
  * Any system: the device's own rules are not in the browser (device-rules.ts),
  * so a click on an upload field would open the system's file dialog.
  *
- * Windows: the click script never ran there before 2026-12 (it was not valid
- * PowerShell, see `sendInputClickScript`), so every click at coordinates
- * failed. The script is repaired but has not clicked anything on a Windows
- * machine yet, and it moves the real cursor, so it stays off until someone
- * has watched it land: clicks go through the browser instead.
- * `SJS_WINDOWS_OS_CLICK=1` turns it on for that test.
+ * macOS and Windows: the device's owner has not turned on input through the
+ * system (input-gate.ts). On Windows the click script never ran before
+ * 2026-12 (it was not valid PowerShell, see `sendInputClickScript`), and it
+ * moves the real cursor: an environment variable kept it off there until this
+ * setting replaced it, so the first clicks on a Windows machine are watched
+ * ones.
  */
 export function osClickUnavailable(): string | null {
   if (!deviceRulesHold()) return "the device's rules are not in the browser";
-  if (process.platform === "win32" && process.env.SJS_WINDOWS_OS_CLICK !== "1") {
-    return "OS-level click not verified on Windows yet (SJS_WINDOWS_OS_CLICK=1 turns it on)";
-  }
-  return null;
+  return systemInputOff();
 }
 
 /**

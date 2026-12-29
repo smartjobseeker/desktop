@@ -17,7 +17,7 @@ import {
   setStatus,
   handleReleaseCdp,
 } from "./tunnel/session";
-import { withInputGate } from "./tunnel/input-gate";
+import { systemInputSwitchCounts, withInputGate } from "./tunnel/input-gate";
 import { handleTypeText, handleClearInput } from "./tunnel/typing";
 import {
   handleScrollWheel,
@@ -250,6 +250,7 @@ let connTarget = "";
 export function connect(config: AppConfig, eventHandlers?: TunnelClientEvents): void {
   state.events = eventHandlers || {};
   state.showBrowserWindow = config.headed !== false;
+  state.systemInput = config.systemInput === true;
 
   // A key pasted with a space or a line break around it is refused as a wrong
   // key. The settings form checks the trimmed value, so send the trimmed value.
@@ -284,6 +285,7 @@ export function connect(config: AppConfig, eventHandlers?: TunnelClientEvents): 
       onAuthOk: (msg) => {
         state.cloudLogsEnabled = true;
         log(`   Profile ID: ${msg.profileId}`);
+        logSystemInput();
       },
       onMessage: (msg) => handleMessage(msg as ServerMessage),
       onDisconnect: ({ code, reason }) => {
@@ -297,6 +299,26 @@ export function connect(config: AppConfig, eventHandlers?: TunnelClientEvents): 
   }
 
   state.conn.connect();
+}
+
+/**
+ * The device's system-input setting (input-gate.ts), saved while the app
+ * runs. It counts from the next action, and the server's log says so.
+ */
+export function setSystemInput(on: boolean): void {
+  if (state.systemInput === on) return;
+  state.systemInput = on;
+  logSystemInput();
+}
+
+/** Say in the run log how input goes on this device, where the setting decides it. */
+function logSystemInput(): void {
+  if (!systemInputSwitchCounts()) return;
+  log(
+    state.systemInput
+      ? "   Typing and clicking: through the system, turned on for this device"
+      : "   Typing and clicking: through the browser (the system route is off on this device)",
+  );
 }
 
 export function disconnect(): void {

@@ -7,7 +7,14 @@
  */
 
 import { keyStorage, loadConfig, saveConfig, type AppConfig, type KeyStorage } from "./config";
-import { APP_VERSION, connect, disconnect, getStatus, isBrowserRunning } from "./tunnel-client";
+import {
+  APP_VERSION,
+  connect,
+  disconnect,
+  getStatus,
+  isBrowserRunning,
+  setSystemInput,
+} from "./tunnel-client";
 import {
   ensureChromeForTesting,
   getInstalledChromePath,
@@ -53,6 +60,7 @@ interface ConfigureCommand {
   autoConnect?: boolean;
   headed?: boolean;
   autoReconnect?: boolean;
+  systemInput?: boolean;
 }
 
 interface StartCommand {
@@ -135,9 +143,14 @@ function handleConfigure(cmd: ConfigureCommand): void {
   if (cmd.autoReconnect !== undefined) {
     config.autoReconnect = cmd.autoReconnect;
   }
+  if (cmd.systemInput !== undefined) {
+    config.systemInput = cmd.systemInput;
+    // Counts from the next action, without reconnecting.
+    setSystemInput(config.systemInput);
+  }
   void saveConfig(config).then(reportKeyStorage);
   emitLog(
-    `Configuration saved (autoConnect=${config.autoConnect}, headed=${config.headed}, autoReconnect=${config.autoReconnect}, server=${config.server}, serverUrl=${config.serverUrl ? "set" : "empty"}, apiToken=${config.apiToken ? "set" : "empty"})`,
+    `Configuration saved (autoConnect=${config.autoConnect}, headed=${config.headed}, autoReconnect=${config.autoReconnect}, systemInput=${config.systemInput}, server=${config.server}, serverUrl=${config.serverUrl ? "set" : "empty"}, apiToken=${config.apiToken ? "set" : "empty"})`,
   );
   emit({ type: "configured", config: { serverUrl: config.serverUrl, headed: config.headed } });
 }
@@ -254,6 +267,9 @@ function handleGetConfig(): void {
     autoConnect: config.autoConnect,
     headed: config.headed,
     autoReconnect: config.autoReconnect,
+    systemInput: config.systemInput,
+    // The settings show the system-input switch on macOS and Windows only.
+    platform: process.platform,
     chromeVersion: getInstalledVersion(),
   });
 }
