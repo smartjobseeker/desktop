@@ -1,6 +1,7 @@
 /**
  * Clicking through the system's own mouse.
  */
+import { clickArgs } from "./xdotool-click.js";
 import { spawn } from "child_process";
 import { NOT_FRONT, foregroundCheckPowerShell, frontAppCheckJxa } from "../front-app-guard";
 import { cgEventClickScript, sendInputClickScript } from "../os-click-scripts";
@@ -105,6 +106,9 @@ export function isPointInPageArea(
   return screenX >= x0 && screenX <= x1 && screenY >= y0 && screenY <= y1;
 }
 
+/** A click takes milliseconds, and the caller gives up after 10 s. */
+const XDOTOOL_CLICK_TIMEOUT_MS = 3_000;
+
 /**
  * Linux: real X11 mouse events via xdotool.
  *
@@ -123,23 +127,15 @@ function clickViaXdotool(
     .map((m) => XDOTOOL_MODIFIER_MAP[m])
     .filter((m): m is string => Boolean(m));
 
-  // --sync only the final move — without it, xdotool returns before the X
-  // server actually moves the cursor, and the trailing click can fire
-  // mid-path. (Intermediate moves stay async; they just paint a trail.)
-  const args: string[] = [];
-  for (const mod of xdotoolMods) args.push("keydown", mod);
-  for (let i = 0; i < path.length; i++) {
-    const p = path[i];
-    const isLast = i === path.length - 1;
-    if (isLast) args.push("mousemove", "--sync");
-    else args.push("mousemove");
-    args.push(String(Math.round(p.x)), String(Math.round(p.y)));
-  }
-  args.push("click", String(buttonNum));
-  for (const mod of xdotoolMods.slice().reverse()) args.push("keyup", mod);
+  const args = clickArgs(path, buttonNum, xdotoolMods);
 
   return new Promise<void>((resolve, reject) => {
-    const proc = spawn("xdotool", args, { stdio: ["ignore", "ignore", "pipe"] });
+    // Killed when it hangs: it would click by itself later, at the next move.
+    const proc = spawn("xdotool", args, {
+      stdio: ["ignore", "ignore", "pipe"],
+      timeout: XDOTOOL_CLICK_TIMEOUT_MS,
+      killSignal: "SIGKILL",
+    });
     let stderr = "";
     proc.stderr?.on("data", (d) => {
       stderr += d.toString();
@@ -147,7 +143,7 @@ function clickViaXdotool(
     proc.on("error", reject);
     proc.on("close", (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`xdotool click exit ${code}: ${stderr.trim()}`));
+      else reject(new Error(`xdotool click exit ${code ?? "on timeout"}: ${stderr.trim()}`));
     });
   }).then(async () => {
     // Verify where the cursor actually landed. Coords here are already in
