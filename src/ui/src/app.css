@@ -227,6 +227,22 @@ input:disabled {
   margin: 0;
 }
 
+.command {
+  display: block;
+  margin: 8px 0 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--error-border);
+  border-radius: 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.command ~ .btn-link {
+  margin-right: 12px;
+}
+
 .form-error-banner {
   background: var(--error-bg);
   border: 1px solid var(--error-border);

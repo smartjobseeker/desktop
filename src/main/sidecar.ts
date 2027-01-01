@@ -23,6 +23,7 @@ import {
 } from "./chrome-for-testing";
 import { launchChrome, type ChromeSession } from "./chrome-manager";
 import { lastProfileKey } from "./chrome-profile-dir";
+import { isChromeBlocked, prepareAllowCommand } from "./chrome-sandbox";
 import { signIn, SignInCancelled } from "./sign-in";
 import os from "os";
 import readline from "readline";
@@ -83,6 +84,10 @@ interface EnsureChromeCommand {
   type: "ensureChrome";
 }
 
+interface CheckChromeCommand {
+  type: "checkChrome";
+}
+
 interface OpenChromeCommand {
   type: "openChrome";
 }
@@ -109,6 +114,7 @@ type SidecarCommand =
   | GetStatusCommand
   | GetConfigCommand
   | EnsureChromeCommand
+  | CheckChromeCommand
   | OpenChromeCommand
   | CloseChromeCommand
   | SignInCommand
@@ -286,11 +292,32 @@ async function handleEnsureChrome(): Promise<void> {
     });
     emit({ type: "chromeReady", path: chromePath, version: getInstalledVersion() });
     emitLog(`Chrome for Testing ready: ${chromePath}`);
+    await handleCheckChrome();
     void checkForChromeUpdate();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     emit({ type: "chromeFailed", message });
     emitLog(`Chrome for Testing failed: ${message}`);
+  }
+}
+
+/**
+ * Whether the system lets the browser start, and if not, the command that makes
+ * it (chrome-sandbox.ts). Before this only an import would have found out.
+ */
+async function handleCheckChrome(): Promise<void> {
+  const chromePath = getInstalledChromePath();
+  if (!chromePath) return;
+  try {
+    if (await isChromeBlocked(chromePath)) {
+      emit({ type: "chromeBlocked", command: prepareAllowCommand() });
+      emitLog("This system blocks the app's Chrome. The Connection tab shows how to allow it.");
+    } else {
+      emit({ type: "chromeAllowed" });
+    }
+  } catch (err) {
+    emit({ type: "chromeAllowed" });
+    emitLog(`Could not check Chrome: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -364,7 +391,7 @@ async function main(): Promise<void> {
 
   // The browser imports run in: downloaded at the first start, and kept
   // current after that, now and every few hours.
-  if (getInstalledChromePath()) void checkForChromeUpdate();
+  if (getInstalledChromePath()) void handleCheckChrome().then(checkForChromeUpdate);
   else void handleEnsureChrome();
   setInterval(() => void checkForChromeUpdate(), CHROME_UPDATE_INTERVAL_MS).unref();
 
@@ -407,6 +434,9 @@ async function main(): Promise<void> {
         break;
       case "ensureChrome":
         await handleEnsureChrome();
+        break;
+      case "checkChrome":
+        await handleCheckChrome();
         break;
       case "openChrome":
         await handleOpenChrome();

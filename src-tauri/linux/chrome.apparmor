@@ -1,0 +1,12 @@
+# The browser of the Smart Job Seeker desktop app, which it downloads into the
+# home folder. Ubuntu, since 23.10, lets a program make user namespaces only if
+# a profile says so, and Chrome's own sandbox is built from them. This allows
+# that and restricts nothing, like the profile Ubuntu has for Google Chrome.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile sjs-desktop-chrome @{HOME}/.local/share/sjs-desktop/chrome-for-testing/chrome-linux64/chrome flags=(unconfined) {
+  userns,
+
+  include if exists <local/sjs-desktop-chrome>
+}

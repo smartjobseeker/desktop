@@ -64,7 +64,12 @@
         ],
         "recommends": [
           "libsecret-tools"
-        ]
+        ],
+        "files": {
+          "/usr/share/sjs-desktop/chrome.apparmor": "linux/chrome.apparmor"
+        },
+        "postInstallScript": "linux/postinst.sh",
+        "postRemoveScript": "linux/postrm.sh"
       },
       "rpm": {
         "depends": [

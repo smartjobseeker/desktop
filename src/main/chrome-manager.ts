@@ -12,6 +12,7 @@ import os from "os";
 import fs from "fs";
 import { getInstalledChromePath, isInstallingChrome } from "./chrome-for-testing";
 import { profileDirFor } from "./chrome-profile-dir";
+import { BLOCKED_MESSAGE, isSandboxRefusal } from "./chrome-sandbox";
 import { pickDebugPort } from "./debug-port";
 
 export interface ChromeSession {
@@ -301,6 +302,10 @@ export async function launchChrome(options: {
       console.log(`[Chrome] Process exited with code ${code}`);
       const reason = lastErrorLine(stderrTail);
       if (reason) console.log(`[Chrome] ${reason}`);
+      if (isSandboxRefusal(stderrTail)) {
+        reject(new Error(BLOCKED_MESSAGE));
+        return;
+      }
       reject(
         new Error(`Chrome exited with code ${code} while starting${reason ? `: ${reason}` : ""}`),
       );

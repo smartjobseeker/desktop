@@ -49,6 +49,10 @@
   let chromeDownloadPercent = 0;
   let chromeDownloadStatus = "";
   let chromeError = "";
+  /** The command that lets the browser start, on a system that blocks it. */
+  let allowCommand = "";
+  let checkingChrome = false;
+  let copied = false;
   let logs: { time: string; message: string }[] = [];
   let intervention: string | null = null;
   let configLoaded = false;
@@ -100,6 +104,10 @@
     activeTab = "connection";
     configLoaded = true;
     addLog(`The app's helper is not running: ${reason}`);
+    await openWindow();
+  }
+
+  async function openWindow() {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       await invoke("open_window");
@@ -193,6 +201,16 @@
           chromeError = "";
           chromeVersion = msg.version || "installed";
           addLog("Chrome for Testing ready");
+          break;
+        case "chromeBlocked":
+          // Connected or not, no import can run: say so once, also from the tray.
+          if (!allowCommand) openWindow();
+          allowCommand = msg.command;
+          checkingChrome = false;
+          break;
+        case "chromeAllowed":
+          allowCommand = "";
+          checkingChrome = false;
           break;
         case "intervention":
           intervention = msg.interventionType;
@@ -489,6 +507,21 @@
     await sendCommand({ type: "ensureChrome" });
   }
 
+  async function handleCheckChrome() {
+    checkingChrome = true;
+    await sendCommand({ type: "checkChrome" });
+  }
+
+  async function copyAllowCommand() {
+    try {
+      await navigator.clipboard.writeText(allowCommand);
+      copied = true;
+      setTimeout(() => (copied = false), 2000);
+    } catch (err) {
+      addLog(`Failed to copy: ${err}`);
+    }
+  }
+
   // Status display
   $: statusColor =
     {
@@ -618,6 +651,25 @@
       <div class="form-error-banner">
         The app could not download its own Chrome, which imports run in: {chromeError}.
         <button type="button" class="btn-link" on:click={handleEnsureChrome}>Try again</button>
+      </div>
+    {/if}
+
+    {#if allowCommand}
+      <div class="form-error-banner">
+        This system blocks the app's own Chrome, as Ubuntu does since 23.10, so no import can run.
+        Allow it once: run this in a terminal, and then check again.
+        <code class="command">{allowCommand}</code>
+        <button type="button" class="btn-link" on:click={copyAllowCommand}>
+          {copied ? "Copied" : "Copy"}
+        </button>
+        <button
+          type="button"
+          class="btn-link"
+          on:click={handleCheckChrome}
+          disabled={checkingChrome}
+        >
+          {checkingChrome ? "Checking..." : "Check again"}
+        </button>
       </div>
     {/if}
 
