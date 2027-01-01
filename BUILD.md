@@ -99,6 +99,14 @@ The installer will be in `src-tauri/target/release/bundle/`:
 - **Windows**: `.msi` in `bundle/msi/` and `.exe` in `bundle/nsis/`
 - **Linux**: `.deb` in `bundle/deb/` and `.AppImage` in `bundle/appimage/`
 
+On Linux, set `PATCHELF` for the build, or the AppImage gets a sidecar that
+ends at once (`scripts/ci/patchelf-except-sidecar.sh` says why):
+
+```bash
+PATCHELF="$PWD/scripts/ci/patchelf-except-sidecar.sh" npm run build
+./scripts/ci/appimage-smoke.sh src-tauri/target/release/bundle/appimage/*.AppImage arch   # or ubuntu
+```
+
 ## Development
 
 ```bash
@@ -143,7 +151,9 @@ npm run release -- minor     # minor bump: 0.4.0 → 0.5.0
 npm run release -- major     # major bump: 0.4.0 → 1.0.0
 ```
 
-This bumps the version in `tauri.conf.json` and `package.json`, commits, tags, and pushes. The `v*` tag triggers a [GitHub Actions workflow](.github/workflows/release.yml) that builds installers for all platforms and creates a GitHub release.
+This bumps the version in `tauri.conf.json` and `package.json`, commits, tags, and pushes. The `v*` tag triggers a [GitHub Actions workflow](.github/workflows/release.yml) that builds the installers for all platforms into a draft release, starts the finished AppImage on Ubuntu and Arch, and publishes the release only when all of that worked. When a job fails for a reason outside the code, run the failed jobs again (`gh run rerun <id> --failed`): the draft is still there.
+
+To try all of that without a release, run the workflow by hand: `gh workflow run release.yml`. It deletes its draft at the end.
 
 Add `--yes` to skip the confirmation prompt.
 

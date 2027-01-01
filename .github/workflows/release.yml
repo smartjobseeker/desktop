@@ -1,24 +1,67 @@
 name: Release
 
+# A tag makes a draft release, every platform builds into it, the finished
+# AppImage is started on two systems, and only then is the release published.
+# Until 2027-01-01 each platform published for itself, so v0.4.2 to v0.4.4 went
+# out with an AppImage that could not work.
+#
+# Started by hand it is a rehearsal: the same, and the draft is deleted instead
+# of published.
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
 
-# Only the two jobs that publish can write: check-version reads the tree.
+# The jobs that make, fill or publish the release can write. So can the one
+# that reads the draft: GitHub shows a draft to nobody else.
 permissions:
   contents: read
 
+env:
+  # Also the notes in latest.json, which the app shows with an update.
+  RELEASE_BODY: |
+    ## Download
+
+    Pick the installer for your platform:
+
+    - **macOS (Apple Silicon)** — `.dmg` file (aarch64)
+    - **macOS (Intel)** — `.dmg` file (x64)
+    - **Windows** — `.msi` or `.exe` installer
+    - **Linux** — `.AppImage` (universal) or `.deb` (Debian/Ubuntu)
+
+    ## First launch
+
+    The app downloads Chrome for Testing (~175MB) on first launch. This is a one-time download.
+
+    Then click **Sign in**. Your browser opens Smart Job Seeker, and once you click **Allow**
+    there the app connects. You can also paste a device key, from
+    **Job Import > My Devices > New Key**.
+
+    ## Platform notes
+
+    **macOS**: The app is not notarized yet, so the first launch is refused. Open
+    **System Settings > Privacy & Security**, scroll down, click **Open Anyway** next to
+    Smart Job Seeker, and confirm.
+
+    **Windows**: If SmartScreen shows a warning, click **More info** then **Run anyway**.
+
+    **Linux**: The AppImage updates itself; the `.deb` and `.rpm` do not. On Ubuntu 22.04 and
+    newer the AppImage needs `sudo apt install libfuse2`, on Arch `fuse2` and `unzip`.
+
+    ## Build from source
+
+    See [BUILD.md](https://github.com/smartjobseeker/desktop/blob/main/BUILD.md) for instructions.
+
 jobs:
   check-version:
-    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     outputs:
       is_prerelease: ${{ steps.prerelease.outputs.is_prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Check tag matches tauri.conf.json version
+        if: github.event_name == 'push'
         run: |
           TAG="${GITHUB_REF#refs/tags/v}"
           VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
@@ -36,16 +79,49 @@ jobs:
       - name: Detect prerelease
         id: prerelease
         run: |
-          TAG="${GITHUB_REF#refs/tags/v}"
+          # From the version, as a rehearsal has no tag.
+          TAG=$(jq -r '.version' src-tauri/tauri.conf.json)
           if [[ "$TAG" == *-beta* ]] || [[ "$TAG" == *-alpha* ]] || [[ "$TAG" == *-rc* ]]; then
             echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
           else
             echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
           fi
 
-  build:
+  draft:
     needs: check-version
-    if: always() && (needs.check-version.result == 'success' || needs.check-version.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.draft.outputs.release_id }}
+    steps:
+      # One draft for all platforms, made before they start: left to make it
+      # themselves, two at once can make two.
+      - name: Make the draft release
+        id: draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || format('rehearsal-{0}', github.run_id) }}
+          PRERELEASE: ${{ needs.check-version.outputs.is_prerelease }}
+        run: |
+          # Run again, this job finds what the first run made.
+          FOUND=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | \"\(.id) \(.draft)\"" | head -n 1)
+          if [ -n "$FOUND" ] && [ "${FOUND#* }" != "true" ]; then
+            echo "::error::$TAG is published already. Fix forward with a new version."
+            exit 1
+          fi
+          ID=${FOUND%% *}
+          if [ -z "$ID" ]; then
+            ID=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq .id \
+              -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" \
+              -f name="Smart Job Seeker $TAG" -f body="$RELEASE_BODY" \
+              -F draft=true -F prerelease="$PRERELEASE")
+          fi
+          echo "release_id=$ID" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [check-version, draft]
     strategy:
       fail-fast: false
       matrix:
@@ -80,41 +156,6 @@ jobs:
     permissions:
       contents: write
 
-    # The release notes, once for the three release attempts below.
-    env:
-      RELEASE_BODY: |
-        ## Download
-
-        Pick the installer for your platform:
-
-        - **macOS (Apple Silicon)** — `.dmg` file (aarch64)
-        - **macOS (Intel)** — `.dmg` file (x64)
-        - **Windows** — `.msi` or `.exe` installer
-        - **Linux** — `.AppImage` (universal) or `.deb` (Debian/Ubuntu)
-
-        ## First launch
-
-        The app downloads Chrome for Testing (~175MB) on first launch. This is a one-time download.
-
-        Then click **Sign in**. Your browser opens Smart Job Seeker, and once you click **Allow**
-        there the app connects. You can also paste a device key, from
-        **Job Import > My Devices > New Key**.
-
-        ## Platform notes
-
-        **macOS**: The app is not notarized yet, so the first launch is refused. Open
-        **System Settings > Privacy & Security**, scroll down, click **Open Anyway** next to
-        Smart Job Seeker, and confirm.
-
-        **Windows**: If SmartScreen shows a warning, click **More info** then **Run anyway**.
-
-        **Linux**: The AppImage updates itself; the `.deb` and `.rpm` do not. On Ubuntu 22.04 and
-        newer the AppImage needs `sudo apt install libfuse2`.
-
-        ## Build from source
-
-        See [BUILD.md](https://github.com/smartjobseeker/desktop/blob/main/BUILD.md) for instructions.
-
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -137,6 +178,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          # Read by linuxdeploy, which builds the AppImage. The script says why.
+          echo "PATCHELF=$GITHUB_WORKSPACE/scripts/ci/patchelf-except-sidecar.sh" >> "$GITHUB_ENV"
 
       # Install Node dependencies
       - name: Install dependencies
@@ -197,7 +240,7 @@ jobs:
             echo "value=" >> "$GITHUB_OUTPUT"
           fi
 
-      # Build the Tauri app and create the GitHub Release, up to three times,
+      # Build the Tauri app and add it to the draft release, up to three times,
       # 30 s apart. tauri-action hits a known race when several platform jobs
       # upload latest.json to the same release in parallel: one job's "update
       # existing asset" call returns 404 because another job just
@@ -220,7 +263,7 @@ jobs:
       #   APPLE_ID: ${{ secrets.APPLE_ID }}
       #   APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
       #   APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      - name: Build and release
+      - name: Build and upload
         id: release1
         continue-on-error: true
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f  # v1.0.0
@@ -231,11 +274,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: .
-          tagName: v__VERSION__
-          releaseName: "Smart Job Seeker v__VERSION__"
+          releaseId: ${{ needs.draft.outputs.release_id }}
           releaseBody: ${{ env.RELEASE_BODY }}
-          releaseDraft: false
-          prerelease: ${{ needs.check-version.outputs.is_prerelease == 'true' }}
           # MSI doesn't support semver pre-release identifiers (e.g. -beta.1), so skip it for prereleases
           args: >-
             ${{ matrix.rust_target && format('--target {0}', matrix.rust_target) || '' }}
@@ -245,7 +285,7 @@ jobs:
         if: steps.release1.outcome == 'failure'
         run: sleep 30
 
-      - name: Build and release (attempt 2)
+      - name: Build and upload (attempt 2)
         id: release2
         if: steps.release1.outcome == 'failure'
         continue-on-error: true
@@ -256,11 +296,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: .
-          tagName: v__VERSION__
-          releaseName: "Smart Job Seeker v__VERSION__"
+          releaseId: ${{ needs.draft.outputs.release_id }}
           releaseBody: ${{ env.RELEASE_BODY }}
-          releaseDraft: false
-          prerelease: ${{ needs.check-version.outputs.is_prerelease == 'true' }}
           args: >-
             ${{ matrix.rust_target && format('--target {0}', matrix.rust_target) || '' }}
             ${{ steps.bundle-flags.outputs.value }}
@@ -269,7 +306,7 @@ jobs:
         if: steps.release2.outcome == 'failure'
         run: sleep 30
 
-      - name: Build and release (attempt 3)
+      - name: Build and upload (attempt 3)
         if: steps.release2.outcome == 'failure'
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f  # v1.0.0
         env:
@@ -278,27 +315,96 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: .
-          tagName: v__VERSION__
-          releaseName: "Smart Job Seeker v__VERSION__"
+          releaseId: ${{ needs.draft.outputs.release_id }}
           releaseBody: ${{ env.RELEASE_BODY }}
-          releaseDraft: false
-          prerelease: ${{ needs.check-version.outputs.is_prerelease == 'true' }}
           args: >-
             ${{ matrix.rust_target && format('--target {0}', matrix.rust_target) || '' }}
             ${{ steps.bundle-flags.outputs.value }}
 
-  # For beta releases: copy latest.json to the pinned beta-latest release
-  # so the beta update channel always has a stable endpoint
-  update-beta-latest:
-    needs: [check-version, build]
-    if: needs.check-version.outputs.is_prerelease == 'true'
+  # The AppImage as people will download it, started on a system it was not
+  # built on. Nothing before this runs it: it is changed after the build.
+  appimage:
+    needs: [draft, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu, arch]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Wait for release assets to be uploaded
-        run: sleep 30
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The app runs in this job: leave it no token that can write.
+          persist-credentials: false
+      - name: Download the AppImage from the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+        run: |
+          ASSET=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" \
+            --jq '.[] | select(.name | endswith(".AppImage")) | .id')
+          gh api -H "Accept: application/octet-stream" \
+            "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET" > sjs.AppImage
+          chmod +x sjs.AppImage
+      - name: Start it
+        run: ./scripts/ci/appimage-smoke.sh sjs.AppImage "${{ matrix.system }}"
 
+  publish:
+    needs: [check-version, draft, build, appimage]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+      PRERELEASE: ${{ needs.check-version.outputs.is_prerelease }}
+    steps:
+      # The platforms all write latest.json, each adding its own part, and two
+      # at once can lose one: that platform would then never see the update.
+      - name: Check that the updater file names every platform
+        run: |
+          ASSET=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" \
+            --jq '.[] | select(.name == "latest.json") | .id')
+          gh api -H "Accept: application/octet-stream" \
+            "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET" > latest.json
+          jq -r '.platforms | keys[]' latest.json
+          for PLATFORM in linux-x86_64 windows-x86_64 darwin-aarch64 darwin-x86_64; do
+            if ! jq -e --arg p "$PLATFORM" '.platforms[$p].url' latest.json > /dev/null; then
+              echo "::error::latest.json has no $PLATFORM. Run that platform's build again."
+              exit 1
+            fi
+          done
+      - name: Publish
+        if: github.event_name == 'push'
+        run: |
+          LATEST=true
+          if [ "$PRERELEASE" = "true" ]; then LATEST=false; fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .html_url \
+            -F draft=false -F prerelease="$PRERELEASE" -f make_latest="$LATEST"
+
+  end-rehearsal:
+    needs: [draft, build, appimage, publish]
+    if: always() && github.event_name == 'workflow_dispatch' && needs.draft.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+
+  # For beta releases: copy latest.json to the pinned beta-latest release
+  # so the beta update channel always has a stable endpoint
+  update-beta-latest:
+    needs: [check-version, publish]
+    if: github.event_name == 'push' && needs.check-version.outputs.is_prerelease == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
       - name: Download latest.json from this release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
