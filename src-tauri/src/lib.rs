@@ -119,14 +119,15 @@ fn update_tray_state(
 /// the sidecar, so an empty window, or a policy that stops the UI's script or
 /// its calls, never gets here. Says whether the window is on screen, and exits.
 fn report_to_smoke_test(app: &AppHandle, status: &str) {
-    if std::env::var_os("SJS_WINDOW_SMOKE").is_none() {
+    let Ok(wait) = std::env::var("SJS_WINDOW_SMOKE") else {
         return;
-    }
+    };
+    // The window opens a moment after it was asked to.
+    let wait = std::time::Duration::from_secs(wait.parse().unwrap_or(2));
     let app = app.clone();
     let status = status.to_string();
     std::thread::spawn(move || {
-        // The window opens a moment after it was asked to.
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        std::thread::sleep(wait);
         let visible = app
             .get_webview_window("main")
             .is_some_and(|window| window.is_visible().unwrap_or(false));
@@ -222,6 +223,11 @@ fn update_tray_tooltip(app: &AppHandle, status: &str) {
 
 pub fn run() {
     tauri::Builder::default()
+        // First, so a second copy ends before it starts anything. Opening the app
+        // again is how to get its window back where there is no tray icon.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_window(app);
+        }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

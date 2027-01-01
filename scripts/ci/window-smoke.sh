@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The app's window, for real: build the UI, the sidecar and the app, start it
-# on a virtual display and wait for the UI to say it is up. Twice: without a
-# device key the window has to open by itself, and with one it stays hidden.
+# on a virtual display and wait for the UI to say it is up. Without a
+# device key the window has to open by itself, and with one it stays hidden,
+# until the app is started again: that ends at once and opens the first one's.
 #
 # Nothing else runs the UI. A start-up that threw left the window empty in
 # three beta releases (the Svelte 4 way of mounting, under Svelte 5) while
@@ -30,23 +31,34 @@ trap 'rm -rf "$SMOKE_HOME"' EXIT
 APP="${CARGO_TARGET_DIR:-src-tauri/target}/debug/sjs-desktop"
 WAIT="${SMOKE_TIMEOUT:-120}"
 
-# Start the app and check that its window is "open" or "hidden".
+# A browser that is there already, or the app starts to download one.
+CHROME="$SMOKE_HOME/.local/share/sjs-desktop/chrome-for-testing"
+mkdir -p "$CHROME/chrome-linux64"
+touch "$CHROME/chrome-linux64/chrome"
+printf '{ "version": "1.0", "checkedAt": "%s" }' "$(date -u +%FT%TZ)" > "$CHROME/metadata.json"
+
+# The app says whether its window is open this many seconds after the UI came up.
+START="SJS_WINDOW_SMOKE=2 '$APP'"
+# The same, with a second copy started meanwhile. That one has to end by itself.
+START_TWICE="SJS_WINDOW_SMOKE=8 '$APP' & sleep 3; timeout 20 '$APP' && wait %1"
+
+# Run $1 and check that the window is $2, "open" or "hidden".
 expect_window() {
   local said
-  if ! said=$(HOME="$SMOKE_HOME" SJS_KEYS_IN_FILE=1 SJS_WINDOW_SMOKE=1 timeout "$WAIT" \
-    xvfb-run -a dbus-run-session -- "$APP"); then
+  if ! said=$(HOME="$SMOKE_HOME" SJS_KEYS_IN_FILE=1 timeout "$WAIT" \
+    xvfb-run -a dbus-run-session -- bash -c "$1"); then
     echo "$said"
-    echo "window smoke test: the UI did not come up within $WAIT seconds" >&2
+    echo "window smoke test: $3, and the app failed or did not come up within $WAIT seconds" >&2
     exit 1
   fi
   echo "$said"
-  if ! grep -q "the window is $1\$" <<< "$said"; then
-    echo "window smoke test: $2, so the window should be $1" >&2
+  if ! grep -q "the window is $2\$" <<< "$said"; then
+    echo "window smoke test: $3, so the window should be $2" >&2
     exit 1
   fi
 }
 
-expect_window open "there is no device key"
+expect_window "$START" open "there is no device key"
 
 mkdir -p "$SMOKE_HOME/.config/sjs-desktop"
 cat > "$SMOKE_HOME/.config/sjs-desktop/config.json" <<'JSON'
@@ -58,6 +70,7 @@ cat > "$SMOKE_HOME/.config/sjs-desktop/config.json" <<'JSON'
   "autoConnect": false
 }
 JSON
-expect_window hidden "there is a device key"
+expect_window "$START" hidden "there is a device key"
+expect_window "$START_TWICE" open "the app was started a second time"
 
 echo "window smoke test: passed"
