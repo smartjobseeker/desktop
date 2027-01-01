@@ -21,9 +21,11 @@ case "$2" in
     INSTALL="apt-get update -qq && apt-get install -y -qq --no-install-recommends \
       xvfb xauth dbus libfuse2t64 fuse3 libegl1 libgles2 libgl1 libgbm1 fontconfig fonts-dejavu-core \
       libfribidi0 libharfbuzz0b libx11-xcb1 shared-mime-info > /dev/null
-      # A link to fusermount3. GitHub's machine has an AppArmor rule for that
-      # path, which reaches into the container and refuses the mount there.
-      rm /usr/bin/fusermount && cp -p /usr/bin/fusermount3 /usr/bin/fusermount"
+      # Ubuntu 26.04, which GitHub runs this on, has an AppArmor rule for the
+      # program at this path. It reaches into the container and refuses the
+      # mount there, so the program gets another path.
+      mv /usr/bin/fusermount3 /usr/bin/fusermount3.real
+      ln -s fusermount3.real /usr/bin/fusermount3"
     ;;
   arch)
     IMAGE=ghcr.io/archlinux/archlinux:latest
