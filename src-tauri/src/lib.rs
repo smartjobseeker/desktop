@@ -13,6 +13,8 @@ struct AppState {
     status: Mutex<String>,
     sidecar_running: Mutex<bool>,
     has_config: Mutex<bool>,
+    /// Whether the UI has reported its state yet, which it does once it has the settings.
+    ui_reported: Mutex<bool>,
     debug_chrome_open: Mutex<bool>,
     status_item: MenuItem<tauri::Wry>,
     connect_item: MenuItem<tauri::Wry>,
@@ -34,6 +36,14 @@ fn is_sidecar_running(state: State<AppState>) -> bool {
     *state.sidecar_running.lock().unwrap()
 }
 
+/// Bring the window up, from the tray or hidden since the start
+fn show_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 /// Update the tray menu to reflect current connection state
 #[tauri::command]
 fn update_tray_state(
@@ -44,13 +54,15 @@ fn update_tray_state(
     has_chrome: bool,
     debug_chrome_open: bool,
 ) {
-    // The window smoke test (scripts/ci/window-smoke.sh) waits for this call:
-    // the UI makes it once it is on the page and has heard from the sidecar,
-    // so an empty window, or a policy that stops the UI's script or its
-    // calls, never gets here.
-    if std::env::var_os("SJS_WINDOW_SMOKE").is_some() {
-        println!("[smoke] the window is up (status: {status})");
-        std::process::exit(0);
+    // The app starts hidden in the tray. Without a device key there is nothing
+    // it can do there, and a tray icon alone looks as if nothing started, so
+    // the first report, which has the saved settings, opens the window.
+    let first_report = !std::mem::replace(&mut *state.ui_reported.lock().unwrap(), true);
+    if first_report && !has_config {
+        show_window(&app);
+    }
+    if first_report {
+        report_to_smoke_test(&app, &status);
     }
 
     *state.status.lock().unwrap() = status.clone();
@@ -100,6 +112,28 @@ fn update_tray_state(
     }
 
     update_tray_tooltip(&app, &status);
+}
+
+/// For the window smoke test (scripts/ci/window-smoke.sh), which waits for the
+/// UI's first report: the UI makes it once it is on the page and has heard from
+/// the sidecar, so an empty window, or a policy that stops the UI's script or
+/// its calls, never gets here. Says whether the window is on screen, and exits.
+fn report_to_smoke_test(app: &AppHandle, status: &str) {
+    if std::env::var_os("SJS_WINDOW_SMOKE").is_none() {
+        return;
+    }
+    let app = app.clone();
+    let status = status.to_string();
+    std::thread::spawn(move || {
+        // The window opens a moment after it was asked to.
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let visible = app
+            .get_webview_window("main")
+            .is_some_and(|window| window.is_visible().unwrap_or(false));
+        let shown = if visible { "open" } else { "hidden" };
+        println!("[smoke] the UI is up (status: {status}), the window is {shown}");
+        std::process::exit(0);
+    });
 }
 
 /// Update info returned to the frontend
@@ -244,6 +278,7 @@ pub fn run() {
                 status: Mutex::new("disconnected".to_string()),
                 sidecar_running: Mutex::new(false),
                 has_config: Mutex::new(false),
+                ui_reported: Mutex::new(false),
                 debug_chrome_open: Mutex::new(false),
                 status_item: status_i,
                 connect_item: connect_i,
@@ -259,12 +294,7 @@ pub fn run() {
                 .menu(&menu)
                 .tooltip("Smart Job Seeker")
                 .on_menu_event(move |app, event| match event.id.as_ref() {
-                    "show" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
-                    }
+                    "show" => show_window(app),
                     "connect" => {
                         let state = app.state::<AppState>();
                         let current = state.status.lock().unwrap().clone();
@@ -303,11 +333,7 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        let app = tray.app_handle();
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
+                        show_window(tray.app_handle());
                     }
                 })
                 .build(app)?;
