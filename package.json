@@ -28,7 +28,7 @@
     "release": "scripts/release.sh"
   },
   "dependencies": {
-    "ws": "^8.23.2"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
