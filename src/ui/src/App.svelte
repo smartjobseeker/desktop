@@ -368,6 +368,10 @@
       case "done":
         signIn = "off";
         pasteKey = false;
+        // A first sign-in: from now on the app connects when it starts, or it
+        // would sit in the tray and run no imports after a restart. Signing in
+        // again leaves the choice as it is.
+        if (!apiToken) autoConnect = true;
         // The picker is locked meanwhile, so this is the server on screen.
         apiTokens[msg.server] = msg.deviceKey;
         apiToken = msg.deviceKey;
