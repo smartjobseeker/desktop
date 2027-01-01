@@ -325,6 +325,9 @@ jobs:
   # built on. Nothing before this runs it: it is changed after the build.
   appimage:
     needs: [draft, build]
+    # Also when another platform failed, which is often a macOS runner GitHub
+    # did not have. Publishing still waits for every platform.
+    if: always() && needs.draft.result == 'success'
     strategy:
       fail-fast: false
       matrix:
