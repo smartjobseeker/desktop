@@ -1,7 +1,8 @@
 name: Release
 
 # A tag makes a draft release, every platform builds into it, the finished
-# AppImage is started on two systems, and only then is the release published.
+# AppImage is started on two systems, and its Chrome and the .deb's on two
+# versions of Ubuntu, and only then is the release published.
 # Until 2027-01-01 each platform published for itself, so v0.4.2 to v0.4.4 went
 # out with an AppImage that could not work.
 #
@@ -48,6 +49,8 @@ env:
 
     **Linux**: The AppImage updates itself; the `.deb` and `.rpm` do not. On Ubuntu 22.04 and
     newer the AppImage needs `sudo apt install libfuse2`, on Arch `fuse2` and `unzip`.
+    Ubuntu 23.10 and newer block the app's Chrome: the `.deb` takes care of that, and the
+    AppImage shows a command to run once.
 
     ## Build from source
 
@@ -353,8 +356,47 @@ jobs:
       - name: Start it
         run: ./scripts/ci/appimage-smoke.sh sjs.AppImage "${{ matrix.system }}"
 
+  # The Chrome the app downloads, opened from the AppImage and from the .deb on
+  # Ubuntu itself, which blocks it unless the app or the package sees to that.
+  chrome:
+    needs: [draft, build]
+    if: always() && needs.draft.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # As in the job above.
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "22"
+      - name: Download the AppImage and the .deb from the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+        run: |
+          for KIND in AppImage deb; do
+            ASSET=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" \
+              --jq ".[] | select(.name | endswith(\".$KIND\")) | .id")
+            gh api -H "Accept: application/octet-stream" \
+              "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET" > "sjs.$KIND"
+          done
+          chmod +x sjs.AppImage
+      - name: Open Chrome
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb unzip > /dev/null
+          ./scripts/ci/chrome-smoke.sh sjs.AppImage sjs.deb
+
   publish:
-    needs: [check-version, draft, build, appimage]
+    needs: [check-version, draft, build, appimage, chrome]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -387,7 +429,7 @@ jobs:
             -F draft=false -F prerelease="$PRERELEASE" -f make_latest="$LATEST"
 
   end-rehearsal:
-    needs: [draft, build, appimage, publish]
+    needs: [draft, build, appimage, chrome, publish]
     if: always() && github.event_name == 'workflow_dispatch' && needs.draft.result == 'success'
     runs-on: ubuntu-latest
     permissions:

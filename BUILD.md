@@ -151,7 +151,7 @@ npm run release -- minor     # minor bump: 0.4.0 → 0.5.0
 npm run release -- major     # major bump: 0.4.0 → 1.0.0
 ```
 
-This bumps the version in `tauri.conf.json` and `package.json`, commits, tags, and pushes. The `v*` tag triggers a [GitHub Actions workflow](.github/workflows/release.yml) that builds the installers for all platforms into a draft release, starts the finished AppImage on Ubuntu and Arch, and publishes the release only when all of that worked. When a job fails for a reason outside the code, run the failed jobs again (`gh run rerun <id> --failed`): the draft is still there.
+This bumps the version in `tauri.conf.json` and `package.json`, commits, tags, and pushes. The `v*` tag triggers a [GitHub Actions workflow](.github/workflows/release.yml) that builds the installers for all platforms into a draft release, starts the finished AppImage on Ubuntu and Arch, opens the app's Chrome on Ubuntu 24.04 and 26.04 from the AppImage and from the `.deb` (`scripts/ci/chrome-smoke.sh`), and publishes the release only when all of that worked. When a job fails for a reason outside the code, run the failed jobs again (`gh run rerun <id> --failed`): the draft is still there.
 
 To try all of that without a release, run the workflow by hand: `gh workflow run release.yml`. It deletes its draft at the end.
 
