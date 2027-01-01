@@ -52,7 +52,7 @@
   let logs: { time: string; message: string }[] = [];
   let intervention: string | null = null;
   let configLoaded = false;
-  /** True once the sidecar has sent the settings. `configLoaded` is also set when it fails to start. */
+  /** True once the sidecar has sent the settings. `configLoaded` is also set when it stops before that. */
   let settingsRead = false;
   let activeTab = "connection";
   let urlError = "";
@@ -84,6 +84,38 @@
 
   // Sidecar communication via Tauri shell plugin
   let sidecarProcess: any = null;
+  /** Why the sidecar is not running. Nothing works without it, so this takes the place of the form. */
+  let sidecarError = "";
+
+  /**
+   * The sidecar has stopped or never started. The app starts hidden in the
+   * tray and would stay there, looking as if nothing started at all: open the
+   * window and say so.
+   */
+  async function sidecarStopped(reason: string) {
+    sidecarProcess = null;
+    status = "disconnected";
+    signIn = "off";
+    sidecarError = reason;
+    activeTab = "connection";
+    configLoaded = true;
+    addLog(`The app's helper is not running: ${reason}`);
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_window");
+    } catch (err) {
+      addLog(`Failed to open the window: ${err}`);
+    }
+  }
+
+  async function handleRestart() {
+    try {
+      const { relaunch } = await import("@tauri-apps/plugin-process");
+      await relaunch();
+    } catch (err) {
+      addLog(`Failed to restart: ${err}`);
+    }
+  }
 
   async function sendCommand(cmd: Record<string, unknown>) {
     if (sidecarProcess) {
@@ -198,19 +230,20 @@
         addLog(`[stderr] ${line}`);
       });
 
-      command.on("close", () => {
-        status = "disconnected";
-        addLog("Sidecar process exited");
-        sidecarProcess = null;
-        signIn = "off";
+      command.on("close", ({ code, signal }) => {
+        sidecarStopped(code === null ? `stopped by signal ${signal}` : `exit code ${code}`);
       });
 
       sidecarProcess = await command.spawn();
       addLog("Sidecar started");
     } catch (err) {
-      addLog(`Failed to start sidecar: ${err}`);
-      // Fallback: load saved config from localStorage for demo
-      configLoaded = true;
+      const { isTauri } = await import("@tauri-apps/api/core");
+      if (isTauri()) {
+        sidecarStopped(String(err));
+      } else {
+        // The page on its own in a browser (npm run ui:dev): show the form.
+        configLoaded = true;
+      }
     }
   });
 
@@ -563,7 +596,14 @@
     </button>
   </nav>
 
-  {#if activeTab === "connection"}
+  {#if activeTab === "connection" && sidecarError}
+    <div class="form-error-banner">
+      A part of the app that it needs to connect is not running ({sidecarError}).
+      <button type="button" class="btn-link" on:click={handleRestart}>Restart the app</button>
+      <br />
+      If this keeps happening, download the app again. The Activity Log says more.
+    </div>
+  {:else if activeTab === "connection"}
     {#if chromeDownloadStatus && !chromeVersion}
       <section class="chrome-section">
         <p class="chrome-status">

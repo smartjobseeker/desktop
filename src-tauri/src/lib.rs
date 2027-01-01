@@ -44,6 +44,12 @@ fn show_window(app: &AppHandle) {
     }
 }
 
+/// The same, for the UI: when the sidecar has stopped
+#[tauri::command]
+fn open_window(app: AppHandle) {
+    show_window(&app);
+}
+
 /// Update the tray menu to reflect current connection state
 #[tauri::command]
 fn update_tray_state(
@@ -116,7 +122,7 @@ fn update_tray_state(
 
 /// For the window smoke test (scripts/ci/window-smoke.sh), which waits for the
 /// UI's first report: the UI makes it once it is on the page and has heard from
-/// the sidecar, so an empty window, or a policy that stops the UI's script or
+/// the sidecar, or that it stopped, so an empty window, or a policy that stops the UI's script or
 /// its calls, never gets here. Says whether the window is on screen, and exits.
 fn report_to_smoke_test(app: &AppHandle, status: &str) {
     let Ok(wait) = std::env::var("SJS_WINDOW_SMOKE") else {
@@ -235,6 +241,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_status,
             is_sidecar_running,
+            open_window,
             update_tray_state,
             check_for_update,
             download_and_install_update

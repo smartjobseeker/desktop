@@ -3,6 +3,10 @@
 # on a virtual display and wait for the UI to say it is up. Without a
 # device key the window has to open by itself, and with one it stays hidden,
 # until the app is started again: that ends at once and opens the first one's.
+# It also opens when the sidecar stops, to say so.
+#
+#   window-smoke.sh          build the app and try that
+#   window-smoke.sh <app>    try a finished app (appimage-smoke.sh does)
 #
 # Nothing else runs the UI. A start-up that threw left the window empty in
 # three beta releases (the Svelte 4 way of mounting, under Svelte 5) while
@@ -10,25 +14,30 @@
 # Content Security Policy: a policy that stops the UI's script, or its calls
 # to the app, fails here.
 #
-# Needs: the Tauri build dependencies, xvfb-run, dbus-run-session, node.
+# Needs: xvfb-run and dbus-run-session, and to build: node and the Tauri build
+# dependencies.
 # Linux only (the virtual display).
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
-npm run ui:build
-# The sidecar as a node script: quick to build, and node is here anyway.
-npm run sidecar:dev
-# Debug profile with the UI bundled in, as a release has it (without the
-# feature the app loads the dev server's address instead).
-( cd src-tauri && cargo build --features tauri/custom-protocol )
+if [ $# -gt 0 ]; then
+  APP=$1
+else
+  npm run ui:build
+  # The sidecar as a node script: quick to build, and node is here anyway.
+  npm run sidecar:dev
+  # Debug profile with the UI bundled in, as a release has it (without the
+  # feature the app loads the dev server's address instead).
+  ( cd src-tauri && cargo build --features tauri/custom-protocol )
+  APP="${CARGO_TARGET_DIR:-src-tauri/target}/debug/sjs-desktop"
+fi
 
 # A home of its own: the app reads and writes its settings there, not in the
 # settings of whoever runs this.
 SMOKE_HOME=$(mktemp -d)
 trap 'rm -rf "$SMOKE_HOME"' EXIT
 
-APP="${CARGO_TARGET_DIR:-src-tauri/target}/debug/sjs-desktop"
 WAIT="${SMOKE_TIMEOUT:-120}"
 
 # A browser that is there already, or the app starts to download one.
@@ -70,7 +79,17 @@ cat > "$SMOKE_HOME/.config/sjs-desktop/config.json" <<'JSON'
   "autoConnect": false
 }
 JSON
+# Hidden also says that the sidecar runs: the key is in the settings it sends.
 expect_window "$START" hidden "there is a device key"
 expect_window "$START_TWICE" open "the app was started a second time"
+
+# A sidecar that ends at once, as in the AppImage of v0.4.2 to v0.4.4. The app
+# starts the one beside it, which a finished AppImage gives no way to replace.
+if [ $# -eq 0 ]; then
+  cp "$APP" "$SMOKE_HOME/sjs-desktop"
+  printf '#!/bin/sh\nexit 1\n' > "$SMOKE_HOME/sjs-sidecar"
+  chmod +x "$SMOKE_HOME/sjs-sidecar"
+  expect_window "SJS_WINDOW_SMOKE=2 '$SMOKE_HOME/sjs-desktop'" open "the sidecar stopped"
+fi
 
 echo "window smoke test: passed"
