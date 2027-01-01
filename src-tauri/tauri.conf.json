@@ -59,7 +59,8 @@
     "linux": {
       "deb": {
         "depends": [
-          "xdotool"
+          "xdotool",
+          "unzip"
         ],
         "recommends": [
           "libsecret-tools"
@@ -67,7 +68,8 @@
       },
       "rpm": {
         "depends": [
-          "xdotool"
+          "xdotool",
+          "unzip"
         ],
         "recommends": [
           "libsecret"

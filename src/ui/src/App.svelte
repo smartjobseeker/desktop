@@ -48,6 +48,7 @@
   let chromeVersion: string | null = null;
   let chromeDownloadPercent = 0;
   let chromeDownloadStatus = "";
+  let chromeError = "";
   let logs: { time: string; message: string }[] = [];
   let intervention: string | null = null;
   let configLoaded = false;
@@ -140,7 +141,6 @@
           prevServer = server;
           configLoaded = true;
           settingsRead = true;
-          if (!chromeVersion) activeTab = "chrome";
           break;
         case "configured":
           addLog("Configuration saved");
@@ -148,10 +148,17 @@
         case "chromeDownloadProgress":
           chromeDownloadPercent = msg.percent;
           chromeDownloadStatus = msg.status;
+          chromeError = "";
+          break;
+        case "chromeFailed":
+          chromeDownloadPercent = 0;
+          chromeDownloadStatus = "";
+          chromeError = msg.message;
           break;
         case "chromeReady":
           chromeDownloadPercent = 0;
           chromeDownloadStatus = "";
+          chromeError = "";
           chromeVersion = msg.version || "installed";
           addLog("Chrome for Testing ready");
           break;
@@ -441,6 +448,7 @@
   }
 
   async function handleEnsureChrome() {
+    chromeError = "";
     await sendCommand({ type: "ensureChrome" });
   }
 
@@ -552,6 +560,23 @@
   </nav>
 
   {#if activeTab === "connection"}
+    {#if chromeDownloadStatus && !chromeVersion}
+      <section class="chrome-section">
+        <p class="chrome-status">
+          The app is downloading its own Chrome, once. You can sign in meanwhile.
+        </p>
+        <div class="progress">
+          <div class="progress-bar" style="width: {chromeDownloadPercent}%"></div>
+          <span class="progress-text">{chromeDownloadStatus}</span>
+        </div>
+      </section>
+    {:else if chromeError}
+      <div class="form-error-banner">
+        The app could not download its own Chrome, which imports run in: {chromeError}.
+        <button type="button" class="btn-link" on:click={handleEnsureChrome}>Try again</button>
+      </div>
+    {/if}
+
     <section class="settings">
       {#if connectionError}
         <div class="form-error-banner">{connectionError}</div>
@@ -748,6 +773,9 @@
         <p class="chrome-status">Installed: v{chromeVersion}</p>
       {:else}
         <p class="chrome-status">Not installed</p>
+      {/if}
+      {#if chromeError}
+        <div class="form-error-banner">Download failed: {chromeError}</div>
       {/if}
 
       {#if chromeDownloadStatus}

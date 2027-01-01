@@ -10,7 +10,7 @@ import http from "http";
 import path from "path";
 import os from "os";
 import fs from "fs";
-import { getInstalledChromePath } from "./chrome-for-testing";
+import { getInstalledChromePath, isInstallingChrome } from "./chrome-for-testing";
 import { profileDirFor } from "./chrome-profile-dir";
 import { pickDebugPort } from "./debug-port";
 
@@ -168,6 +168,9 @@ export async function launchChrome(options: {
   windowSize?: { width: number; height: number };
 }): Promise<ChromeSession> {
   const chromePath = options.chromePath || findChromePath();
+  if (!chromePath && isInstallingChrome()) {
+    throw new Error("The app is still downloading its browser. Try again in a few minutes.");
+  }
   if (!chromePath) {
     throw new Error("Chrome not found. Install Google Chrome or set the Chrome path in settings.");
   }

@@ -14,7 +14,9 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import https from "https";
-import { execFileSync } from "child_process";
+import type { IncomingMessage } from "http";
+import { execFile } from "child_process";
+import { pipeline } from "stream/promises";
 import { unzipCommand } from "./unzip-command";
 
 const VERSION_API =
@@ -233,12 +235,23 @@ export async function downloadChromeForTesting(
   return chromePath;
 }
 
+let installInFlight: Promise<string> | null = null;
+
+/** Whether the first copy of the browser is being downloaded right now. */
+export function isInstallingChrome(): boolean {
+  return installInFlight !== null;
+}
+
 /**
  * Ensure Chrome for Testing is available. Downloads if needed.
  * Returns the path to the Chrome binary.
+ *
+ * One download at a time: the app starts one by itself and the button in the
+ * window can ask for another, into the same file. The second waits for the first.
  */
 export async function ensureChromeForTesting(
   onProgress?: (percent: number, status: string) => void,
+  install: typeof downloadChromeForTesting = downloadChromeForTesting,
 ): Promise<string> {
   const existing = getInstalledChromePath();
   if (existing) {
@@ -247,7 +260,10 @@ export async function ensureChromeForTesting(
     return existing;
   }
 
-  return downloadChromeForTesting(onProgress);
+  installInFlight ??= install(onProgress).finally(() => {
+    installInFlight = null;
+  });
+  return installInFlight;
 }
 
 // ============================================================================
@@ -389,67 +405,58 @@ async function runUpdate(options: ChromeUpdateOptions): Promise<ChromeUpdateResu
 // Helpers
 // ============================================================================
 
-function downloadFile(
+/** A connection on which nothing arrives for this long is given up. */
+const DOWNLOAD_IDLE_MS = 60_000;
+
+/** `options` is for tests: the request function and the wait on a silent connection. */
+export async function downloadFile(
   url: string,
   destPath: string,
   onProgress?: (percent: number) => void,
+  options: { get?: typeof https.get; idleMs?: number } = {},
 ): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const doRequest = (requestUrl: string) => {
-      https
-        .get(requestUrl, (res) => {
-          // Follow redirects
-          if (res.statusCode === 301 || res.statusCode === 302) {
-            const location = res.headers.location;
-            if (location) {
-              doRequest(location);
-              return;
-            }
-          }
+  const get = options.get ?? https.get;
+  const idleMs = options.idleMs ?? DOWNLOAD_IDLE_MS;
 
-          if (res.statusCode !== 200) {
-            reject(new Error(`Download failed: HTTP ${res.statusCode}`));
-            return;
-          }
-
-          const totalBytes = parseInt(res.headers["content-length"] || "0", 10);
-          let downloadedBytes = 0;
-
-          const file = fs.createWriteStream(destPath);
-          res.pipe(file);
-
-          res.on("data", (chunk: Buffer) => {
-            downloadedBytes += chunk.length;
-            if (totalBytes > 0) {
-              onProgress?.((downloadedBytes / totalBytes) * 100);
-            }
-          });
-
-          file.on("finish", () => {
-            file.close();
-            resolve();
-          });
-
-          file.on("error", (err) => {
-            fs.unlinkSync(destPath);
-            reject(err);
-          });
-        })
-        .on("error", reject);
-    };
-
-    doRequest(url);
+  const res = await new Promise<IncomingMessage>((resolve, reject) => {
+    const request = get(url, resolve);
+    request.on("error", reject);
+    request.setTimeout(idleMs, () => request.destroy(new Error("the download stopped")));
   });
+
+  const location = res.headers.location;
+  if ((res.statusCode === 301 || res.statusCode === 302) && location) {
+    res.resume();
+    return downloadFile(location, destPath, onProgress, options);
+  }
+  if (res.statusCode !== 200) {
+    res.resume();
+    throw new Error(`Download failed: HTTP ${res.statusCode}`);
+  }
+
+  const totalBytes = parseInt(res.headers["content-length"] || "0", 10);
+  let downloadedBytes = 0;
+  res.on("data", (chunk: Buffer) => {
+    downloadedBytes += chunk.length;
+    if (totalBytes > 0) onProgress?.((downloadedBytes / totalBytes) * 100);
+  });
+
+  try {
+    // Fails when the connection ends halfway, where a plain pipe() never ends.
+    await pipeline(res, fs.createWriteStream(destPath));
+  } catch (err) {
+    fs.rmSync(destPath, { force: true });
+    throw err;
+  }
 }
 
+/** In the background: unpacking takes a while, and a sign-in may be waiting for its answer. */
 function extractZip(zipPath: string, destDir: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    try {
-      const { command, args } = unzipCommand(zipPath, destDir, os.platform());
-      execFileSync(command, args, { stdio: "pipe" });
-      resolve();
-    } catch (err) {
-      reject(new Error(`Failed to extract ZIP: ${err}`));
-    }
+    const { command, args } = unzipCommand(zipPath, destDir, os.platform());
+    execFile(command, args, (err) => {
+      if (err) reject(new Error(`Failed to extract ZIP: ${err}`));
+      else resolve();
+    });
   });
 }

@@ -277,14 +277,20 @@ function handleGetConfig(): void {
 async function handleEnsureChrome(): Promise<void> {
   try {
     emitLog("Checking Chrome for Testing...");
+    let reported = "";
     const chromePath = await ensureChromeForTesting((percent, status) => {
+      // Once per step, not for every piece that arrives.
+      if (status === reported) return;
+      reported = status;
       emit({ type: "chromeDownloadProgress", percent, status });
     });
     emit({ type: "chromeReady", path: chromePath, version: getInstalledVersion() });
     emitLog(`Chrome for Testing ready: ${chromePath}`);
     void checkForChromeUpdate();
   } catch (err) {
-    emitError(`Chrome for Testing failed: ${err instanceof Error ? err.message : String(err)}`);
+    const message = err instanceof Error ? err.message : String(err);
+    emit({ type: "chromeFailed", message });
+    emitLog(`Chrome for Testing failed: ${message}`);
   }
 }
 
@@ -356,8 +362,10 @@ async function main(): Promise<void> {
   // Report config state
   handleGetConfig();
 
-  // Now, and again every few hours. Does nothing while no browser is installed.
-  void checkForChromeUpdate();
+  // The browser imports run in: downloaded at the first start, and kept
+  // current after that, now and every few hours.
+  if (getInstalledChromePath()) void checkForChromeUpdate();
+  else void handleEnsureChrome();
   setInterval(() => void checkForChromeUpdate(), CHROME_UPDATE_INTERVAL_MS).unref();
 
   // Auto-connect if configured
